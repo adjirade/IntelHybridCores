@@ -200,12 +200,9 @@ static void *chHook(void *pset, void *processor, void *thread, void *options) { 
 	void *r = FunctionCast(chHook, gChOrg)(pset, processor, thread, options);
 	*pref = 0; *mig = 0;
 	if (r && mode >= 4 && gStrictOk && cls == 1 && qos != 3 && isPCpu(r) && strictBg(thread)) {
-		bool relax = false;
-		if (gBoostThresh) {
-			const uint64_t now = hcNowNs();
-			relax = boostRelaxed(now);
-			if (!relax) boostCount(now);
-		}
+		// Only refusals and avoids count towards the threshold: choose_thread runs for every decision, so
+		// counting it here saturated the window instantly and left mode 4 permanently relaxed.
+		const bool relax = gBoostThresh && boostRelaxed(hcNowNs());
 		if (!relax) if (void *e = bestECpu()) { r = e; __sync_fetch_and_add(&gSt[8], 1); }
 	}
 	if (r) {
@@ -403,6 +400,19 @@ static int kverSysctl SYSCTL_HANDLER_ARGS { return sysctl_handle_string(oidp, gK
 SYSCTL_PROC(_debug, OID_AUTO, hc_kver, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_ANYBODY | CTLFLAG_LOCKED, nullptr, 0, kverSysctl, "A", "");
 static int logSysctl SYSCTL_HANDLER_ARGS { return sysctl_handle_string(oidp, gLog, 0, req); }
 SYSCTL_PROC(_debug, OID_AUTO, hc_log, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_ANYBODY | CTLFLAG_LOCKED, nullptr, 0, logSysctl, "A", "");
+static int boostSysctl SYSCTL_HANDLER_ARGS {
+	int v = (int)gBoostThresh;
+	const int e = sysctl_handle_int(oidp, &v, 0, req);
+	if (!e && req->newptr) {
+		if (v < 0 || v > 4096) return EINVAL;
+		gBoostThresh = (uint32_t)v;
+		gBoostHits = 0;
+		gBoostEnd = 0;
+		hcLog("strict guard threshold %d", v);
+	}
+	return e;
+}
+SYSCTL_PROC(_debug, OID_AUTO, hc_boost, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_ANYBODY | CTLFLAG_LOCKED, nullptr, 0, boostSysctl, "I", "");
 static int selftestSysctl SYSCTL_HANDLER_ARGS {
 	char s[256];
 	int ok = gPMask && gEMask && !(gPMask & gEMask) && kMigOff == kPrefOff + 8 && kSchedPriOff && kProcPrimary;
@@ -728,6 +738,7 @@ static void hcInstall(KernelPatcher &patcher) {
 	sysctl_register_oid(&sysctl__debug_hc_mode); sysctl_register_oid(&sysctl__debug_hc_stat); sysctl_register_oid(&sysctl__debug_hc_log);
 	sysctl_register_oid(&sysctl__debug_hc_kver);
 	sysctl_register_oid(&sysctl__debug_hc_selftest);
+	sysctl_register_oid(&sysctl__debug_hc_boost);
 	uint32_t a, b, c, d;
 	cpuidx(7, 0, a, b, c, d);
 	if (!((d >> 15) & 1)) { gState = 4; hcLog("not a hybrid CPU (CPUID.07H:EDX[15] = 0), nothing to do"); return; }

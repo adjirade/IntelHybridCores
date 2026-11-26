@@ -220,6 +220,7 @@ unmatched ACPI processors get ids from 64 upward so Activity Monitor sorts them 
 | `debug.hc_smt` | int | RW, ANYBODY | `smtSysctl` | Registered only if `gSmtAware` |
 | `debug.hc_power` | string | RW, ANYBODY | `powerSysctl` | `"B,A"` to enable, `"0"` to disable |
 | `debug.hc_kver` | string | RD, ANYBODY | `kverSysctl` | Kext version, Darwin major, `offsets signature|table`, the four scheduler offsets and the state; filled at the end of `hcInstall` |
+| `debug.hc_boost` | int | RW, ANYBODY | `boostSysctl` | Mode-4 starvation guard threshold (0 = off, max 4096); same value as `-hcboost=N`, tunable without a reboot |
 | `debug.hc_selftest` | string | RD, ANYBODY | `selftestSysctl` | Consistency check of the installed state: masks disjoint and non-empty, SMT sibling map symmetric, `mig == pref + 8`, every strict offset non-zero; `ok` or `FAIL` plus every offset in use |
 
 `debug.hc_stat` layout, in order: `state <n>`, `strict-ok`, `smt|smt-off`, `mode <n>`, `auto`,
@@ -356,7 +357,11 @@ a lock a foreground thread is spinning on. With `-hcboost=N`, every strict actio
 100 ms window; once the count exceeds N, the three strict paths stand down until the window expires and
 the mode behaves like 3, then strictness resumes. The guard can only relax, never move a thread the
 kernel would not have chosen, and it is off by default, so mode 4 without the argument is unchanged.
-`boost` in `debug.hc_stat` counts the decisions taken while relaxed.
+Only the two blocking paths count towards the threshold — a refusal in `choose_thread` and an avoid in
+`thread_avoid_processor`. `choose_processor_smt` runs for every decision and is checked but not
+counted: counting it saturated the window instantly and left mode 4 permanently relaxed under load.
+`boost` in `debug.hc_stat` counts the decisions taken while relaxed; `debug.hc_boost` changes the
+threshold at runtime.
 
 Sleep/wake (plan 1.5b) has no kernel hook by design: the battery poll is a self-rescheduling
 `thread_call` and the masks are static, so what can regress is the observable state. `tools/wake-check.sh
