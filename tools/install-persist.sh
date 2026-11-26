@@ -2,8 +2,9 @@
 # Install the boot-time settings applier (LaunchDaemon). Needs root; nothing here touches the kernel
 # or the OpenCore config: it only writes debug.hc_* sysctls after boot.
 #
-# Usage: sudo tools/install-persist.sh [hc_mode] [hc_power] [hc_smt]
-#   e.g. sudo tools/install-persist.sh 2 "4,2" 1
+# Usage: sudo tools/install-persist.sh [hc_mode] [hc_power] [hc_smt] [hc_boost]
+#   e.g. sudo tools/install-persist.sh 2 "4,2" 1 2048
+# hc_boost is only written when given; without it the boot argument hcboost= stays in force.
 set -euo pipefail
 
 [ "$(id -u)" -eq 0 ] || { echo "run as root: sudo $0 ..." >&2; exit 1; }
@@ -17,6 +18,7 @@ APPLIST="/Library/LaunchDaemons/org.intelhybridcores.apprules.plist"
 MODE=${1:-2}
 POWER=${2:-0}
 SMT=${3:-1}
+BOOST=${4:-}
 
 install -d -m 755 /usr/local/libexec "$CONFDIR"
 install -m 755 "$S/tools/hc-persist.sh" /usr/local/libexec/hc-persist.sh
@@ -43,6 +45,16 @@ else
   echo "kept existing $CONFDIR/settings.plist"
 fi
 
+if [ -n "$BOOST" ]; then
+  PB=/usr/libexec/PlistBuddy
+  if [ -n "$($PB -c 'Print:hc_boost' "$CONFDIR/settings.plist" 2>/dev/null)" ]; then
+    $PB -c "Set :hc_boost $BOOST" "$CONFDIR/settings.plist"
+  else
+    $PB -c "Add :hc_boost integer $BOOST" "$CONFDIR/settings.plist"
+  fi
+  echo "settings: hc_boost=$BOOST (overrides hcboost= once the daemon runs)"
+fi
+
 if [ ! -f "$CONFDIR/app-rules.plist" ]; then
   cat >"$CONFDIR/app-rules.plist" <<'EOF'
 <?xml version="1.0" encoding="UTF-8"?>
@@ -67,3 +79,4 @@ for l in bootlog persist apprules; do launchctl kickstart -k "system/org.intelhy
 echo "installed $PLIST, $BOOTPLIST and $APPLIST"
 echo "boot log: /var/log/intelhybridcores-boots.log"
 echo "settings: $CONFDIR/settings.plist (edit and re-run this script to change what boots)"
+[ -n "$BOOST" ] && echo "note: hc_boost=$BOOST applied by the daemon at boot; hcboost= boot-arg still sets the value before it"

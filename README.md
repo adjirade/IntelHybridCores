@@ -49,7 +49,7 @@ Mode 4 halves package power under heavy background load (less heat and fan noise
 | 3 | 2 + `utility` (downloads, exports) prefers E-cores |
 | 4 | 3 + background **only** on E-cores, as on Apple Silicon |
 
-Real-time threads (audio, video) are never touched. A background thread promoted above priority 20 (holding a lock a foreground app waits on) escapes mode 4, so that app does not stall.
+Real-time threads (audio, video) are never touched. A background thread promoted above priority 20 (holding a lock a foreground app waits on) escapes mode 4, so that app does not stall. `hcboost=N` adds a second, rate-based guard: when the strict paths act more than N times in a 100 ms window, mode 4 answers like mode 3 until the window ends, so a contention storm cannot keep the strict paths busy non-stop. `boost` in `debug.hc_stat` counts those fallbacks; the guard is off unless the argument or `debug.hc_boost` is set.
 
 **Battery ↔ AC:** boot-arg `hcpower=B,A` (e.g. `hcpower=4,2`) uses mode B on battery and A on AC; `sysctl debug.hc_power="4,2"` turns it on at runtime and `"0"` off. The mode changes only when the source changes, so a manual `debug.hc_mode` stays until the next plug/unplug. If mode 4 is not available it falls back to 3.
 
@@ -66,7 +66,7 @@ Real-time threads (audio, video) are never touched. A background thread promoted
 
 The default is 2 because of About This Mac (see Pitfalls).
 
-Other boot-args: `-hcoff` (all off), `-hcschedoff` (no scheduler hooks), `-hcperfoff` (no `hw.perflevel`, totals or labels).
+Other boot-args: `-hcoff` (all off), `-hcschedoff` (no scheduler hooks), `-hcperfoff` (no `hw.perflevel`, totals or labels), `-hcresolve` (resolve the scheduler offsets from signatures even when the built-in table already matches) and `-hcforce` (keep the table offsets even when the signature check fails).
 
 ## Install
 
@@ -80,7 +80,9 @@ sysctl debug.hc_stat debug.hc_log hw.nperflevels hw.perflevel1.name hw.physicalc
 
 `state 1` = scheduler hooked; `strict-ok` = mode 4 available; `smt` = HyperThreading handled; `auto` = battery/AC switching on. The counters show how many choices went to the requested type (`bg E/P`, `fg P/E`) and, for foreground on P-cores, how many went to a primary thread (`smt prim`), to a secondary whose sibling was idle (`sec-free`) or busy (`sec-cont`).
 
-Reference binary 0.2.0 (tested on macOS 26.7.3 / 25G342): [`dist/`](dist). Version 0.1.0 (without HyperThreading, totals or `hcpower`) is in the git history. To build: `DEPS=/folder/with/MacKernelSDK+Lilu.kext bash build.sh`.
+`debug.hc_kver` reports the loaded version and whether each scheduler offset came from the built-in table or from the signature scan; `debug.hc_selftest` re-checks every installed offset against the kernel bytes (`ok … off sig` means the signature resolution and the table agree). `debug.hc_boost` sets the mode 4 guard threshold at runtime and can also be stored in `/Library/Application Support/IntelHybridCores/settings.plist` (see `tools/install-persist.sh`) to survive a reboot.
+
+Reference binary 0.5.1 (tested on macOS 26.7.3 / 25G342): [`dist/`](dist). Version 0.1.0 (without HyperThreading, totals or `hcpower`) is in the git history. To build: `DEPS=/folder/with/MacKernelSDK+Lilu.kext bash build.sh`.
 
 ## How it works (and how to port it to another version)
 
@@ -103,7 +105,9 @@ Mode 4 needs two more hooks, because an idle P-core pulls from the shared `dualq
 - **`sched_dualq_thread_avoid_processor`** (+`0xf0`): a background thread already running on a P-core is moved off. The kernel requeues it with `SCHED_REBALANCE`.
 
 ### 2b. HyperThreading
-The kernel builds its topology from the CPUID "per package" fields (leaves 1 and 4). On hybrid chips they hold the maximum addressable ids (`machdep.cpu.logical_per_package` = `cores_per_package` = 128), so the kernel concludes 1 thread per core: every HT thread becomes its own core, primary of itself (`processor_primary`), and `choose_processor_smt` does not know which CPUs are siblings. That topology is built before any kext loads and is left alone. IntelHybridCores groups the P-cores by the CPUID `0xB` core id (the lowest CPU number of each physical core is the primary) and, for foreground work, removes from the preferred mask and adds to the migration mask every secondary whose sibling is dispatching or running (`processor->state` ≥ 5).
+The kernel builds its topology from the CPUID "per package" fields (leaves 1 and 4). On hybrid chips they hold the maximum addressable ids (`machdep.cpu.logical_per_package` = `cores_per_package` = 128), so the kernel concludes 1 thread per core: every HT thread becomes its own core, primary of itself (`processor_primary`), and `choose_processor_smt` does not know which CPUs are siblings. **Why half the P-core graphs look idle.** Those flat graphs are the second thread of each P core. Activity Monitor shows one graph per logical CPU, ordered by `logical-cpu-id`, so the twelve P-core graphs alternate primary, secondary, primary…, and a secondary is only used once every primary is busy. Measured on the i7-13620H with eight foreground threads: secondaries at 27–36 % in mode 2 against 30–47 % with the kext off, so nothing is masked out — it is the intended placement, and background work sits on the E cores meanwhile.
+
+That topology is built before any kext loads and is left alone. IntelHybridCores groups the P-cores by the CPUID `0xB` core id (the lowest CPU number of each physical core is the primary) and, for foreground work, removes from the preferred mask and adds to the migration mask every secondary whose sibling is dispatching or running (`processor->state` ≥ 5).
 
 ### 3. `hw.perflevel` and totals
 `kern_mib.c` already registers `hw.perflevel0` **and** `hw.perflevel1`; they only report "one type" because the Intel machine functions say so. IntelHybridCores replaces the `oid_handler` of those nodes (found from `_sysctl__children`) with one that answers per type. The same way it replaces `hw.physicalcpu(_max)` and `machdep.cpu.core_count` / `cores_per_package` / `logical_per_package`, keeping the original handler (used with `debug.hc_perf=0`).

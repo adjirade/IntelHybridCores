@@ -37,3 +37,37 @@ the sample taken immediately before each run.
   again unless the boot-args are changed.
 - 30 s and 20 s under a synthetic load are not a soak; the earlier mode-2 soak runs
   (`soak-*.log`) still stand for long-run stability.
+
+## Guard settings under a 3-minute mode 4 soak
+
+Same load through `tools/soak.sh 3 30` (8 background + 8 foreground + read IO), mode 4 forced,
+`samples 6, state 1` in both runs:
+
+| hcboost | run | refused Δ | swapped Δ | boost Δ | relaxed share |
+|---|---|---|---|---|---|
+| 512 | `soak-20261126-100852` | 912999 | 429814 | 19668464 | **93.6 %** |
+| 0 (off) | `soak-20261126-101522` | 1704918 | 386737 | 0 | 0 % |
+
+The two 20 s rows above (2048: 6.2 %, 4096: 15.3 %) disagree with each other and with the 19.6 %
+of the 30 s run, so short samples only bound the behaviour; the 3-minute rows are the reliable ones.
+
+What that means for the shipped configuration: at `hcboost=512` the guard stands down for most of
+any sustained load (93.6 % of strict decisions), so mode 4 behaves like mode 3 exactly when it
+matters and the guard is not a safety valve any more but an off switch. With the guard off, full
+strictness held for 3 minutes under saturating load: `refused` grew smoothly (~570 000 per sample),
+`boost` stayed frozen and `state` stayed 1, so the strict paths do not need the valve to survive.
+
+The boot argument therefore moved from `hcboost=512` to `hcboost=2048`. 512 is not a usable value,
+while 2048 and the 4096 maximum sit inside each other's sample noise (6.2 % and 15.3 % on 20 s runs)
+and both leave normal loads fully strict, so the lower of the two was kept: a valve that opens only
+under a genuine contention storm, without needing a re-run of the tuning to be trusted. Note the
+asymmetry: the boot argument clamps values above 4096, while `sysctl debug.hc_boost` rejects them
+with `Invalid argument`.
+
+## Tool fix found while doing this
+
+The first 3-minute attempt aborted with `REBOOT detected` after the first sample. `kern.boottime`
+is not a boot identity: its `usec` field moved from 656529 to 558740 inside one boot (clock step),
+so comparing the text reports a reboot that never happened. `tools/soak.sh` and
+`tools/wake-check.sh` now compare `kern.bootsessionuuid`, falling back to the `sec` field when it is
+unavailable.

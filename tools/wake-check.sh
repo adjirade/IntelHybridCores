@@ -15,7 +15,10 @@ SNAP="$S/docs/testing/wake-latest.txt"
 ACTION=${1:-before}
 
 stat=$(sysctl -n debug.hc_stat 2>/dev/null) || { echo "debug.hc_stat unavailable" >&2; exit 1; }
-boot=$(sysctl -n kern.boottime | sed -E 's/.*\{ *sec = ([0-9]+).*/\1/')
+# kern.bootsessionuuid, not kern.boottime: the usec field of kern.boottime moves when the clock is
+# stepped, which would read as a reboot that never happened.
+boot=$(sysctl -n kern.bootsessionuuid 2>/dev/null) || boot=
+boot=${boot:-$(sysctl -n kern.boottime | sed -E 's/.*\{ *sec = ([0-9]+).*/\1/')}
 mode=$(sysctl -n debug.hc_mode 2>/dev/null || echo na)
 power=$(sysctl -n debug.hc_power 2>/dev/null || echo na)
 selftest=$(sysctl -n debug.hc_selftest 2>/dev/null || echo na)
@@ -41,7 +44,7 @@ case "$ACTION" in
     old_stat=$(sed -n 's/^stat=//p' "$SNAP")
     fail=0
     if [ "$boot" != "$old_boot" ]; then
-      echo "FAIL: the machine rebooted (boottime ${old_boot} -> ${boot}); this was not a wake"
+      echo "FAIL: the machine rebooted (boot id ${old_boot} -> ${boot}); this was not a wake"
       fail=1
     fi
     case "$stat" in

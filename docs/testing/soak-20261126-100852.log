@@ -1,0 +1,11 @@
+# soak 3 min, sample 30s, load: 8 background + 8 foreground + read IO
+# boottime: { sec = 1795661907, usec = 656529 } Thu Nov 26 09:58:27 2026
+debug.hc_stat: state 1 strict-ok smt mode 4 P 0xfff E 0xf000 off sig | bg E/P 274641/517293 | fg P/E 12776486/2081492 | utility E/P 13794/39020 | strict refused 726464 moved 140142 swapped 45955 boost 135798 | smt prim 12104961 sec-free 0 sec-cont 671525
+2026-11-26T03:09:22Z state 1 strict-ok smt mode 4 P 0xfff E 0xf000 off sig | bg E/P 469800/2298591 | fg P/E 14056174/2770371 | utility E/P 14553/41872 | strict refused 878611 moved 142072 swapped 114916 boost 3641638 | smt prim 13136482 sec-free 0 sec-cont 919692
+2026-11-26T03:09:52Z state 1 strict-ok smt mode 4 P 0xfff E 0xf000 off sig | bg E/P 636193/3889896 | fg P/E 15266820/3375115 | utility E/P 15280/44918 | strict refused 1031415 moved 143681 swapped 179433 boost 6782658 | smt prim 14065862 sec-free 0 sec-cont 1200958
+2026-11-26T03:10:22Z state 1 strict-ok smt mode 4 P 0xfff E 0xf000 off sig | bg E/P 800057/5483930 | fg P/E 16601284/4002314 | utility E/P 16123/49485 | strict refused 1182642 moved 146354 swapped 239617 boost 9925455 | smt prim 15078458 sec-free 0 sec-cont 1522826
+2026-11-26T03:10:52Z state 1 strict-ok smt mode 4 P 0xfff E 0xf000 off sig | bg E/P 979048/7102108 | fg P/E 17880644/4642265 | utility E/P 16921/53356 | strict refused 1334795 moved 148614 swapped 309497 boost 13100861 | smt prim 16070939 sec-free 0 sec-cont 1809705
+2026-11-26T03:11:22Z state 1 strict-ok smt mode 4 P 0xfff E 0xf000 off sig | bg E/P 1151221/8787002 | fg P/E 19322187/5314448 | utility E/P 17677/57454 | strict refused 1486868 moved 150441 swapped 370589 boost 16407432 | smt prim 17162064 sec-free 0 sec-cont 2160123
+2026-11-26T03:11:52Z state 1 strict-ok smt mode 4 P 0xfff E 0xf000 off sig | bg E/P 1373501/10475779 | fg P/E 20686353/5987081 | utility E/P 18415/60783 | strict refused 1639321 moved 152401 swapped 475530 boost 19800185 | smt prim 18236714 sec-free 0 sec-cont 2449639
+# finished after 6 samples
+debug.hc_stat: state 1 strict-ok smt mode 4 P 0xfff E 0xf000 off sig | bg E/P 1373886/10478075 | fg P/E 20687971/5988339 | utility E/P 18421/60812 | strict refused 1639462 moved 152405 swapped 475763 boost 19804262 | smt prim 18237858 sec-free 0 sec-cont 2450113

@@ -6,6 +6,8 @@
 #   hc_mode   int     0..4
 #   hc_power  string  "B,A" (e.g. "4,2") or "0"
 #   hc_smt    int     0 or 1
+#   hc_boost  int     0..4096 (mode 4 starvation guard threshold; 0 = guard off). Optional: when the
+#                     key is absent the boot argument hcboost= stays in force.
 set -uo pipefail
 
 CONF="${HC_CONF:-/Library/Application Support/IntelHybridCores/settings.plist}"
@@ -24,6 +26,7 @@ applied=""
 mode=$(val hc_mode)
 power=$(val hc_power)
 smt=$(val hc_smt)
+boost=$(val hc_boost)
 
 if [ -n "$mode" ]; then
   if sysctl -w "debug.hc_mode=$mode" >/dev/null 2>&1; then applied="$applied mode=$mode"; else echo "hc_mode=$mode rejected" >&2; fi
@@ -33,6 +36,9 @@ if [ -n "$power" ]; then
 fi
 if [ -n "$smt" ]; then
   if sysctl -w "debug.hc_smt=$smt" >/dev/null 2>&1; then applied="$applied smt=$smt"; else echo "hc_smt=$smt rejected" >&2; fi
+fi
+if [ -n "$boost" ]; then
+  if sysctl -w "debug.hc_boost=$boost" >/dev/null 2>&1; then applied="$applied boost=$boost"; else echo "hc_boost=$boost rejected" >&2; fi
 fi
 
 logger -t hc-persist "applied:${applied:- nothing}"

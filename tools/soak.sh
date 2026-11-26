@@ -19,6 +19,16 @@ if ! sysctl -n debug.hc_stat >/dev/null 2>&1; then
   exit 1
 fi
 
+# A boot id, not kern.boottime: the usec field of kern.boottime moves when the clock is stepped
+# (observed here: 656529 -> 558740 within one boot), so comparing its text reports a reboot that
+# never happened. kern.bootsessionuuid changes only across a real reboot.
+boot_id() {
+  local id
+  id=$(sysctl -n kern.bootsessionuuid 2>/dev/null) || id=
+  [ -n "$id" ] || id=$(sysctl -n kern.boottime | sed -E 's/.*sec = ([0-9]+).*/\1/')
+  printf '%s' "$id"
+}
+
 CPUS=$(sysctl -n hw.logicalcpu)
 BG=$((CPUS / 2))
 FG=$((CPUS / 2))
@@ -40,13 +50,13 @@ for ((i = 0; i < FG; i++)); do yes >/dev/null 2>&1 & PIDS+=("$!"); done
 ( while :; do find /System/Library/CoreServices -type f -exec md5 -q {} + >/dev/null 2>&1 || true; done ) &
 PIDS+=("$!")
 
-BOOTTIME=$(sysctl -n kern.boottime)
+BOOTID=$(boot_id)
 START=$(date +%s)
 DEADLINE=$((START + MINUTES * 60))
 printf 'timestamp,state,mode,bg_e,bg_p,fg_p,fg_e,moved\n' >"$CSV"
 {
   echo "# soak ${MINUTES} min, sample ${EVERY}s, load: $BG background + $FG foreground + read IO"
-  echo "# boottime: $BOOTTIME"
+  echo "# boot id: $BOOTID"
   sysctl debug.hc_stat
 } >"$LOG"
 
@@ -54,9 +64,9 @@ echo "soak: ${MINUTES} min -> $LOG (ctrl-c to stop early)"
 samples=0
 while [ "$(date +%s)" -lt "$DEADLINE" ]; do
   sleep "$EVERY"
-  now_boot=$(sysctl -n kern.boottime)
-  if [ "$now_boot" != "$BOOTTIME" ]; then
-    echo "REBOOT detected during soak (boottime changed) - stopping" | tee -a "$LOG"
+  now_boot=$(boot_id)
+  if [ "$now_boot" != "$BOOTID" ]; then
+    echo "REBOOT detected during soak (boot id $BOOTID -> $now_boot) - stopping" | tee -a "$LOG"
     exit 2
   fi
   st=$(sysctl -n debug.hc_stat 2>/dev/null || echo "unavailable")

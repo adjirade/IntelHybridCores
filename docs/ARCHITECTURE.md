@@ -339,9 +339,11 @@ stays table-only (`-hcforce` may keep the full table), because `mov disp8(%rsi),
 pinned to the right instruction.
 
 Persistence (plan phase 2, userspace only): `tools/install-persist.sh` installs a LaunchDaemon that
-runs `tools/hc-persist.sh` at boot and applies `hc_mode`, `hc_power` and `hc_smt` from
-`/Library/Application Support/IntelHybridCores/settings.plist`. Nothing in the boot path depends on
-it: if the kext is missing or a value is rejected the script logs and exits.
+runs `tools/hc-persist.sh` at boot and applies `hc_mode`, `hc_power`, `hc_smt` and optionally
+`hc_boost` from `/Library/Application Support/IntelHybridCores/settings.plist`. Nothing in the boot
+path depends on it: if the kext is missing or a value is rejected the script logs and exits. Because
+`hc_boost` is applied after boot, it overrides the `hcboost=` boot argument from that moment on, so a
+tuned guard threshold survives a reboot without touching the OpenCore config.
 
 Per-application rules (plan phase 4) are userspace as well: `tools/hc-app-rules.sh` polls the
 frontmost application with `lsappinfo` every `HC_RULES_INTERVAL` seconds (default 2) and applies the
@@ -361,7 +363,12 @@ Only the two blocking paths count towards the threshold — a refusal in `choose
 `thread_avoid_processor`. `choose_processor_smt` runs for every decision and is checked but not
 counted: counting it saturated the window instantly and left mode 4 permanently relaxed under load.
 `boost` in `debug.hc_stat` counts the decisions taken while relaxed; `debug.hc_boost` changes the
-threshold at runtime.
+threshold at runtime (0–4096; larger values are rejected, while the boot argument clamps). Under the
+14-process load in `docs/testing/guard-tuning-20261126.md` a 3-minute mode 4 soak relaxed 93.6 % of
+strict decisions at 512 and 0 % with the guard off, both holding `state 1`: at 512 the guard is an
+off switch rather than a valve. The boot argument on this install is therefore `hcboost=2048`: 512 is
+not usable, and 2048 against the 4096 maximum was inside the sample noise, so the lower value that
+still leaves normal loads fully strict was kept, with the guard left for a genuine contention storm.
 
 Sleep/wake (plan 1.5b) has no kernel hook by design: the battery poll is a self-rescheduling
 `thread_call` and the masks are static, so what can regress is the observable state. `tools/wake-check.sh
@@ -376,7 +383,8 @@ record an implausible uptime, which also catches a mis-parsed `kern.boottime`.
 
 Same increment, smaller items (plan 1.2/1.4/1.7/1.8): `debug.hc_kver`; `-hcforce`; atomic counter
 increments; null guards at the top of the three hooks; `tools/soak.sh` (mixed load, periodic
-`debug.hc_stat`, stops if `kern.boottime` changes), `tools/modeswitch.sh` (mode 0–4 and `hc_power`
+`debug.hc_stat`, stops if the boot identity changes — `kern.bootsessionuuid`, not `kern.boottime`,
+whose `usec` field moves when the clock is stepped), `tools/modeswitch.sh` (mode 0–4 and `hc_power`
 cycling under load), a GitHub Actions build workflow and an issue template asking for
 `tools/collect-diag.sh` output.
 
@@ -401,6 +409,11 @@ leaves strict mode unavailable (mode 4 falls back to 3), which the existing log 
   configuration on this laptop (i7-13620H) is CTR **enabled with `ctrsmt=off`**, which yields
   `state 1 strict-ok smt mode 2 P 0xfff E 0xf000`, 10 cores / 16 threads. Both configurations are
   valid; the code only cares that E-cores are primaries.
+- Plan phase 3 (per-core HWP energy-performance hints for E-cores) is deliberately **not**
+  implemented. Choosing the right `IA32_HWP_REQUEST` value per logical CPU needs a runtime map from
+  CPU number to core type that is already validated for scheduling, and a wrong write hangs the
+  machine instead of degrading, so the placement win from the scheduler hooks is taken without it.
+  Nothing in the current build touches an MSR.
 - For the boot-loop counter (plan 1.3): the kext runs at patcher load, before `IODTNVRAM` is
   guaranteed to be published, and writes there are not available through a public early API. The
   realistic designs are (a) a root daemon that writes an NVRAM variable after a successful boot and
