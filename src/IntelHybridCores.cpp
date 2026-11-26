@@ -81,10 +81,26 @@ static int (*gQos)(void *thread, int flavor) = nullptr;
 static void **gProcArray = nullptr;
 static int (*gCpuNumber)() = nullptr;
 static volatile int gMode = 2;
+
+// ---- 1.5 starvation guard: in mode 4 a background thread that holds a lock a foreground thread waits
+// for can be kept off the P cores while that foreground thread spins. Count strict actions inside a
+// 100 ms window; above -hcboost=<n> per window, stop being strict until the window ends (the documented
+// mode-3 fallback), then resume. Off unless the boot argument is given, so the default is unchanged.
+extern "C" uint64_t mach_absolute_time(void);
+extern "C" void absolutetime_to_nanoseconds(uint64_t abstime, uint64_t *result);
+static uint32_t gBoostThresh = 0;
+static volatile uint64_t gBoostEnd = 0;    // ns, end of the current window
+static volatile uint32_t gBoostHits = 0;   // strict actions taken inside the window
+static inline uint64_t hcNowNs() { uint64_t ns = 0; absolutetime_to_nanoseconds(mach_absolute_time(), &ns); return ns; }
+static inline bool boostRelaxed(uint64_t now) { return gBoostThresh && now < gBoostEnd && gBoostHits > gBoostThresh; }
+static inline void boostCount(uint64_t now) {
+	if (now >= gBoostEnd) { gBoostEnd = now + 100000000ULL; gBoostHits = 0; }
+	__sync_fetch_and_add(&gBoostHits, 1);
+}
 static uint64_t gPMask = 0, gEMask = 0;
 static uint32_t gState = 0;     // 1 ok, 2 symbols, 3 kernel layout differs, 4 not hybrid / CPU types, 5 route, 6 E not primary, 7 offsets unresolved
 static bool gStrictOk = false;
-static uint64_t gSt[9] {};      // bg E/P, fg P/E, utility E/P, strict: refused/moved/swapped
+static uint64_t gSt[10] {};     // bg E/P, fg P/E, utility E/P, strict: refused/moved/swapped, boost relaxed
 static uint64_t gSmtSt[3] {};   // fg: P-prim, P-sec (free sibling), P-sec (contended)
 static uint64_t gPPrimMask = 0, gPSecMask = 0;
 static uint8_t gSib[64] {};      // HT sibling (same CPUID core id) of each P-secondary
@@ -183,8 +199,15 @@ static void *chHook(void *pset, void *processor, void *thread, void *options) { 
 	}
 	void *r = FunctionCast(chHook, gChOrg)(pset, processor, thread, options);
 	*pref = 0; *mig = 0;
-	if (r && mode >= 4 && gStrictOk && cls == 1 && qos != 3 && isPCpu(r) && strictBg(thread))
-		if (void *e = bestECpu()) { r = e; __sync_fetch_and_add(&gSt[8], 1); }
+	if (r && mode >= 4 && gStrictOk && cls == 1 && qos != 3 && isPCpu(r) && strictBg(thread)) {
+		bool relax = false;
+		if (gBoostThresh) {
+			const uint64_t now = hcNowNs();
+			relax = boostRelaxed(now);
+			if (!relax) boostCount(now);
+		}
+		if (!relax) if (void *e = bestECpu()) { r = e; __sync_fetch_and_add(&gSt[8], 1); }
+	}
 	if (r) {
 		const uint32_t id = fld<uint32_t>(r, kCpuIdOff);
 		const bool isE = id < 64 && ((gEMask >> id) & 1);
@@ -208,6 +231,14 @@ static void *ctHook(void *processor, int priority, void *prev, int reason) {
 		if (fld<int>(rq, kRqCount) > 0 && hq >= priority && hq >= 0 && hq < 128) {
 			void *head = fld<void *>(rq, kRqQueues + (uint32_t)hq * 8);   // runq_links is the first field of a thread
 			if (head && strictBg(head)) {
+				if (gBoostThresh) {
+					const uint64_t now = hcNowNs();
+					if (boostRelaxed(now)) {
+						__sync_fetch_and_add(&gSt[9], 1);
+						return FunctionCast(ctHook, gCtOrg)(processor, priority, prev, reason);
+					}
+					boostCount(now);
+				}
 				*reinterpret_cast<volatile bool *>((uint8_t *)processor + kProcMustIdle) = true;   // or thread_select spins
 				__sync_fetch_and_add(&gSt[6], 1);
 				return nullptr;
@@ -220,7 +251,14 @@ static bool avHook(void *processor, void *thread, int reason) {   // sched_dualq
 	if (!processor || !thread) return false;
 	if (FunctionCast(avHook, gAvOrg)(processor, thread, reason)) return true;
 	if (gMode < 2 || !isPCpu(processor) || fld<void *>(thread, kThBoundProc) == processor || !strictBg(thread)) return false;
-	if (gMode >= 4) { __sync_fetch_and_add(&gSt[7], 1); return true; }
+	if (gMode >= 4) {
+		if (gBoostThresh) {
+			const uint64_t now = hcNowNs();
+			if (boostRelaxed(now)) { __sync_fetch_and_add(&gSt[9], 1); return false; }
+			boostCount(now);
+		}
+		__sync_fetch_and_add(&gSt[7], 1); return true;
+	}
 	for (uint64_t m = gEMask; m; m &= m - 1) {   // modes 2/3: only when an E-core is idle
 		void *e = gProcArray[__builtin_ctzll(m)];
 		if (e && fld<int>(e, kProcState) == 4) { __sync_fetch_and_add(&gSt[7], 1); return true; }
@@ -347,10 +385,10 @@ static int modeSysctl SYSCTL_HANDLER_ARGS {
 SYSCTL_PROC(_debug, OID_AUTO, hc_mode, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_ANYBODY | CTLFLAG_LOCKED, nullptr, 0, modeSysctl, "I", "");
 static int statSysctl SYSCTL_HANDLER_ARGS {
 	char s[400];
-	snprintf(s, sizeof(s), "state %u%s%s mode %d%s P 0x%llx E 0x%llx off %s | bg E/P %llu/%llu | fg P/E %llu/%llu | utility E/P %llu/%llu | strict refused %llu moved %llu swapped %llu | smt prim %llu sec-free %llu sec-cont %llu",
+			snprintf(s, sizeof(s), "state %u%s%s mode %d%s P 0x%llx E 0x%llx off %s | bg E/P %llu/%llu | fg P/E %llu/%llu | utility E/P %llu/%llu | strict refused %llu moved %llu swapped %llu boost %llu | smt prim %llu sec-free %llu sec-cont %llu",
 	         gState, gStrictOk ? " strict-ok" : "", gSmtAware ? (gSmtOn ? " smt" : " smt-off") : "",
 	         gMode, gPowerAuto ? " auto" : "", gPMask, gEMask, gOffResolved ? "sig" : "tab",
-	         gSt[0], gSt[1], gSt[2], gSt[3], gSt[4], gSt[5], gSt[6], gSt[7], gSt[8], gSmtSt[0], gSmtSt[1], gSmtSt[2]);
+	         gSt[0], gSt[1], gSt[2], gSt[3], gSt[4], gSt[5], gSt[6], gSt[7], gSt[8], gSt[9], gSmtSt[0], gSmtSt[1], gSmtSt[2]);
 	return sysctl_handle_string(oidp, s, 0, req);
 }
 SYSCTL_PROC(_debug, OID_AUTO, hc_stat, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_ANYBODY | CTLFLAG_LOCKED, nullptr, 0, statSysctl, "A", "");
@@ -678,6 +716,9 @@ static void schedInstall(KernelPatcher &patcher, mach_vm_address_t fn) {
 	int m = 2;
 	if (PE_parse_boot_argn("hcmode", &m, sizeof(m))) gMode = m < 0 ? 0 : m > 4 ? 4 : m;
 	if (gMode == 4 && !gStrictOk) gMode = 3;
+	int boost = 0;
+	if (PE_parse_boot_argn("hcboost", &boost, sizeof(boost)) && boost > 0) gBoostThresh = (uint32_t)(boost > 4096 ? 4096 : boost);
+	if (gBoostThresh) hcLog("strict guard: relaxing after %u actions per 100 ms window", gBoostThresh);
 	gState = 1;
 	if (gSmtAware) sysctl_register_oid(&sysctl__debug_hc_smt);
 	hcLog("scheduler: hooked, mode %d%s%s", gMode, gStrictOk ? ", strict available" : "", gSmtAware ? ", SMT aware" : "");

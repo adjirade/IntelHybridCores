@@ -259,6 +259,7 @@ There is no notification or `thread_call` teardown path (the kext never unloads 
 | `-hcresolve` | `schedInstall` | Force offset resolution even when the table matches (used to prove the resolver on a known kernel) |
 | `-hcnoresolve` | `schedInstall` | Never resolve; require the table to match, otherwise state 7 |
 | `-hcforce` | `schedInstall` | Experimental: keep the 25G332/25G342 table when the signatures differ instead of refusing to hook |
+| `-hcboost=N` | `schedInstall` | Mode 4 starvation guard: after N strict actions inside a 100 ms window, stop being strict until the window ends (mode-3 behaviour), then resume. Default 0 = off; counter `boost` in `debug.hc_stat` |
 
 ## 10. Hard limits and assumptions
 
@@ -348,6 +349,14 @@ plus one integer per bundle id — logging only transitions to
 `/var/log/intelhybridcores-apps.log`. The kernel needs no IOUserClient for this, and a wrong rule can
 only change a mode. `tools/install-persist.sh <mode> <power> <smt>` installs all three daemons
 (`persist`, `bootlog`, `apprules`); the two one-shot ones exit 0 after running.
+
+Starvation guard (plan 1.5): mode 4 refuses a P core to a background thread even when that thread holds
+a lock a foreground thread is spinning on. With `-hcboost=N`, every strict action (refusal in
+`choose_thread`, avoid in `thread_avoid_processor`, move in `choose_processor_smt`) is counted inside a
+100 ms window; once the count exceeds N, the three strict paths stand down until the window expires and
+the mode behaves like 3, then strictness resumes. The guard can only relax, never move a thread the
+kernel would not have chosen, and it is off by default, so mode 4 without the argument is unchanged.
+`boost` in `debug.hc_stat` counts the decisions taken while relaxed.
 
 Sleep/wake (plan 1.5b) has no kernel hook by design: the battery poll is a self-rescheduling
 `thread_call` and the masks are static, so what can regress is the observable state. `tools/wake-check.sh
