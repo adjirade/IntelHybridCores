@@ -1,0 +1,4 @@
+# modeswitch: 10 iterations, 8 background loops
+# start: state 1 strict-ok smt mode 2 P 0xfff E 0xf000 off tab | bg E/P 130157/377658 | fg P/E 2834438/523198 | utility E/P 0/0 | strict refused 0 moved 81292 swapped 0 | smt prim 2377630 sec-free 0 sec-cont 456808
+# end: state 1 strict-ok smt mode 3 P 0xfff E 0xf000 off tab | bg E/P 137250/441200 | fg P/E 2915979/538698 | utility E/P 116/345 | strict refused 6775 moved 86612 swapped 1224 | smt prim 2456921 sec-free 0 sec-cont 459058
+# failures: 0
