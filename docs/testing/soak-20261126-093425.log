@@ -1,0 +1,9 @@
+# soak 2 min, sample 30s, load: 8 background + 8 foreground + read IO
+# boottime: { sec = 1795660250, usec = 278009 } Thu Nov 26 09:30:50 2026
+debug.hc_stat: state 1 strict-ok smt mode 2 P 0xfff E 0xf000 off tab | bg E/P 149245/408616 | fg P/E 3778076/678366 | utility E/P 0/0 | strict refused 0 moved 86736 swapped 0 | smt prim 3284929 sec-free 0 sec-cont 493147
+2026-11-26T02:34:55Z state 1 strict-ok smt mode 2 P 0xfff E 0xf000 off tab | bg E/P 529536/4303078 | fg P/E 5520024/1976982 | utility E/P 0/0 | strict refused 0 moved 133630 swapped 0 | smt prim 4761342 sec-free 0 sec-cont 758682
+2026-11-26T02:35:25Z state 1 strict-ok smt mode 2 P 0xfff E 0xf000 off tab | bg E/P 897394/8188313 | fg P/E 7221276/3196306 | utility E/P 0/0 | strict refused 0 moved 179469 swapped 0 | smt prim 6196354 sec-free 0 sec-cont 1024922
+2026-11-26T02:35:55Z state 1 strict-ok smt mode 2 P 0xfff E 0xf000 off tab | bg E/P 1255772/12036448 | fg P/E 8902437/4417396 | utility E/P 0/0 | strict refused 0 moved 218798 swapped 0 | smt prim 7607819 sec-free 0 sec-cont 1294618
+2026-11-26T02:36:25Z state 1 strict-ok smt mode 2 P 0xfff E 0xf000 off tab | bg E/P 1621736/15914073 | fg P/E 10581551/5645846 | utility E/P 0/0 | strict refused 0 moved 261571 swapped 0 | smt prim 9023135 sec-free 0 sec-cont 1558416
+# finished after 4 samples
+debug.hc_stat: state 1 strict-ok smt mode 2 P 0xfff E 0xf000 off tab | bg E/P 1622000/15917572 | fg P/E 10583213/5647256 | utility E/P 0/0 | strict refused 0 moved 261586 swapped 0 | smt prim 9024389 sec-free 0 sec-cont 1558824

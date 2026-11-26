@@ -341,6 +341,12 @@ runs `tools/hc-persist.sh` at boot and applies `hc_mode`, `hc_power` and `hc_smt
 `/Library/Application Support/IntelHybridCores/settings.plist`. Nothing in the boot path depends on
 it: if the kext is missing or a value is rejected the script logs and exits.
 
+Boot-loop detection (plan 1.3) is userspace on purpose: the kext never writes NVRAM, because a
+mistake there costs a boot rather than a log line. `tools/boot-log.sh` appends one CSV line per boot
+(timestamp, `kern.boottime`, uptime, `debug.hc_kver`) to `/var/log/intelhybridcores-boots.log` and
+warns once when the previous boot lasted less than `HC_MIN_UPTIME` (default 180 s). It refuses to
+record an implausible uptime, which also catches a mis-parsed `kern.boottime`.
+
 Same increment, smaller items (plan 1.2/1.4/1.7/1.8): `debug.hc_kver`; `-hcforce`; atomic counter
 increments; null guards at the top of the three hooks; `tools/soak.sh` (mixed load, periodic
 `debug.hc_stat`, stops if `kern.boottime` changes), `tools/modeswitch.sh` (mode 0–4 and `hc_power`

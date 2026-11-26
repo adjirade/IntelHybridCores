@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # Soak test: mixed CPU + read-IO load, debug.hc_stat sampled periodically, stops if the machine
 # rebooted (kern.boottime changed) or if the scheduler leaves state 1.
-# Usage: tools/soak.sh [hours, default 24] [sample seconds, default 300]
+# Usage: tools/soak.sh [minutes, default 1440] [sample seconds, default 300]
 # Output: docs/testing/soak-<date>.log (samples) and .csv (state, counters)
 set -euo pipefail
 
 S=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
-HOURS=${1:-24}
+MINUTES=${1:-1440}
 EVERY=${2:-300}
 OUTDIR="$S/docs/testing"
 mkdir -p "$OUTDIR"
@@ -42,15 +42,15 @@ PIDS+=("$!")
 
 BOOTTIME=$(sysctl -n kern.boottime)
 START=$(date +%s)
-DEADLINE=$((START + HOURS * 3600))
+DEADLINE=$((START + MINUTES * 60))
 printf 'timestamp,state,mode,bg_e,bg_p,fg_p,fg_e,moved\n' >"$CSV"
 {
-  echo "# soak $HOURS h, sample ${EVERY}s, load: $BG background + $FG foreground + read IO"
+  echo "# soak ${MINUTES} min, sample ${EVERY}s, load: $BG background + $FG foreground + read IO"
   echo "# boottime: $BOOTTIME"
   sysctl debug.hc_stat
 } >"$LOG"
 
-echo "soak: $HOURS h -> $LOG (ctrl-c to stop early)"
+echo "soak: ${MINUTES} min -> $LOG (ctrl-c to stop early)"
 samples=0
 while [ "$(date +%s)" -lt "$DEADLINE" ]; do
   sleep "$EVERY"
@@ -64,7 +64,10 @@ while [ "$(date +%s)" -lt "$DEADLINE" ]; do
   samples=$((samples + 1))
   case "$st" in
     state\ 1*)
-      echo "$(date -u +%FT%TZ),1,$(sysctl -n debug.hc_mode 2>/dev/null || echo na)" >>"$CSV"
+      bg=$(sed -E 's/.*bg E\/P ([0-9]+)\/([0-9]+).*/\1,\2/' <<<"$st")
+      fg=$(sed -E 's/.*fg P\/E ([0-9]+)\/([0-9]+).*/\1,\2/' <<<"$st")
+      mv=$(sed -E 's/.*moved ([0-9]+).*/\1/' <<<"$st")
+      echo "$(date -u +%FT%TZ),1,$(sysctl -n debug.hc_mode 2>/dev/null || echo na),$bg,$fg,$mv" >>"$CSV"
       ;;
     *)
       echo "$(date -u +%FT%TZ),NOT1,$(sysctl -n debug.hc_mode 2>/dev/null || echo na)" >>"$CSV"
