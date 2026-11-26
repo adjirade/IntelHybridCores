@@ -1,0 +1,48 @@
+name: build
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  kext:
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Fetch MacKernelSDK and Lilu
+        run: |
+          set -euo pipefail
+          git clone --depth 1 https://github.com/acidanthera/MacKernelSDK.git "$RUNNER_TEMP/MacKernelSDK"
+          git clone --depth 1 --branch 1.7.3 https://github.com/acidanthera/Lilu.git "$RUNNER_TEMP/Lilu"
+          mkdir -p "$RUNNER_TEMP/deps/Lilu.kext/Contents"
+          cp -R "$RUNNER_TEMP/MacKernelSDK" "$RUNNER_TEMP/deps/MacKernelSDK"
+          cp -R "$RUNNER_TEMP/Lilu/Lilu" "$RUNNER_TEMP/deps/Lilu.kext/Contents/Resources"
+          # Lilu's Headers contains relative symlinks into the repo root; materialise them
+          R="$RUNNER_TEMP/deps/Lilu.kext/Contents/Resources"
+          cp "$RUNNER_TEMP/Lilu/Lilu/Headers/hde64.h" "$R/Headers/hde64.h"
+          cp "$RUNNER_TEMP/Lilu/Lilu/Headers/hde32.h" "$R/Headers/hde32.h"
+          rm -f "$R/Headers/capstone"
+          cp -R "$RUNNER_TEMP/Lilu/capstone/include" "$R/Headers/capstone"
+
+      - name: Build
+        run: |
+          set -euo pipefail
+          DEPS="$RUNNER_TEMP/deps" bash build.sh "$PWD/build"
+          /usr/libexec/PlistBuddy -c 'Print:CFBundleVersion' build/IntelHybridCores.kext/Contents/Info.plist
+          ls -l build/IntelHybridCores.kext/Contents/MacOS/IntelHybridCores
+
+      - name: Check the kernel signatures still resolve
+        run: |
+          set -euo pipefail
+          if [ -f /System/Library/Kernels/kernel ]; then
+            python3 tools/scan-kernel.py /System/Library/Kernels/kernel
+          else
+            echo "no kernel file on this runner (arm64); scanner not applicable"
+          fi
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: IntelHybridCores.kext
+          path: build/IntelHybridCores.kext

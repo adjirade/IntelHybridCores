@@ -1,0 +1,73 @@
+# IntelHybridCores diagnostics
+generated: 2026-11-26 08:42:47 +0700
+script: /Users/adjira/Documents/MY EFI/driver/IntelHybridCores/tools/collect-diag.sh
+
+## system
+ProductName:		macOS
+ProductVersion:		26.7.3
+BuildVersion:		25G342
+Darwin 192.168.1.5 25.6.0 Darwin Kernel Version 25.6.0: Mon Oct 12 00:33:09 PDT 2026; root:xnu-12377.161.15.701.48~2/RELEASE_X86_64 x86_64
+hw.model: MacBookPro16,2
+
+## cpu
+machdep.cpu.brand_string: 13th Gen Intel(R) Core(TM) i7-13620H
+hw.physicalcpu: 10
+hw.logicalcpu: 16
+hw.nperflevels: 2
+
+## kexts
+   57    0 0xffffff80041ae000 0x16000    0x16000    io.github.rodgod-rr.IntelHybridCores (0.2.0) A60BD5D8-7F38-3EFC-97F7-6F0A7FCD17EE <56 9 7 6 3 2 1>
+   75    0 0xffffff8005e1d000 0x9000     0x9000     org.b00t0x.CpuTopologyRebuild (2.0.2) A92123DC-6818-335D-AE71-4C41CE1AB594 <56 17 9 7 6 3 2 1>
+
+## boot-args
+boot-args	alcid=11 -allow3d ctrsmt=off -ibtcompatbeta revpatch=sbvmm nvfb=1 nvaccel=1 nvfbheads=4 nvfbhidpi=1 nvrmacpibl=1 gfxrst=4 amfi_get_out_of_my_way=0x1 amfi=0x80 ipc_control_port_options=0 nvrmtgp=1 nvrmgps=1 nvrmnvpcf=1 nmhdavol=1 -btleadv -itlawdlcoexprobe -itlawdliface -itlawdlnativeup -itlawdlcoexrx -itlawdlcoextx -itlawdlcoexmulti -itlawdlcoexdata -itlawdlmitx -itlawdlelicit -itlawdlcaps -itlawdlsvcmerge -itlawdlawsync itlawdlintcoal=4 -itlawdlcoexbatx -itlawdlcoexpeerpause -itlawdlcoexbatrace itlawdltxqueue=4096 -tgldmic
+
+## hc sysctls
+debug.hc_stat: state 1 strict-ok smt mode 2 P 0xfff E 0xf000 | bg E/P 180617/461920 | fg P/E 8247936/1404460 | utility E/P 0/0 | strict refused 0 moved 107242 swapped 0 | smt prim 7523067 sec-free 0 sec-cont 724869
+debug.hc_log: CPUs: P 0xfff E 0xf000
+SMT: P-prim 0x555 P-sec 0xaaa
+scheduler: hooked, mode 2, strict available, SMT aware
+topology: 5 totals -> 10 cores / 16 threads
+perflevel: 23 nodes; P 12 log/6 phys L1d 49152 L2 1310720 x2, E 4 log/4 phys L1d 32768 L2 2097152 x4
+power: watching AppleSmartBattery
+labels: 16 CPUs marked in IODeviceTree:/cpus (+48 unused ACPI processors moved last)
+
+debug.hc_mode: 2
+debug.hc_perf: 2
+debug.hc_smt: 1
+debug.hc_power: 0
+
+## hw.perflevel
+hw.perflevel0.name: Performance
+hw.perflevel0.physicalcpu: 6
+hw.perflevel0.logicalcpu: 12
+hw.perflevel0.l1dcachesize: 49152
+hw.perflevel0.l2cachesize: 1310720
+hw.perflevel1.name: Efficiency
+hw.perflevel1.physicalcpu: 4
+hw.perflevel1.logicalcpu: 4
+hw.perflevel1.l1dcachesize: 32768
+hw.perflevel1.l2cachesize: 2097152
+
+## machdep.cpu totals
+machdep.cpu.core_count: 16
+machdep.cpu.cores_per_package: 128
+machdep.cpu.logical_per_package: 128
+machdep.cpu.thread_count: 16
+
+## kernel
+kern.osversion: 25G342
+kern.boottime: { sec = 1795656907, usec = 305266 } Thu Nov 26 08:35:07 2026
+kernel version: Darwin Kernel Version 25.6.0: Mon Oct 12 00:33:09 PDT 2026; root:xnu-12377.161.15.701.48~2/RELEASE_X86_64
+
+## power source
+Now drawing from 'AC Power'
+ -InternalBattery-0 (id=7274595)	78%; charging; 1:56 remaining present: true
+
+## recent kernel panics
+-rw-rw-rw-@ 1 root  _analyticsusers  4532 Nov 25 09:19 /Library/Logs/DiagnosticReports/Kernel-2026-11-25-091922.panic
+-rw-rw-rw-@ 1 root  _analyticsusers  4288 Nov 24 16:42 /Library/Logs/DiagnosticReports/Kernel-2026-11-24-164203.panic
+-rw-rw-rw-@ 1 root  _analyticsusers  3890 Nov 21 16:36 /Library/Logs/DiagnosticReports/Kernel-2026-11-21-163649.panic
+
+## kext on disk
+(OpenCore-injected kexts live on the ESP; this section only covers local copies)

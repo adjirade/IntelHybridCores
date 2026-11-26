@@ -12,7 +12,7 @@ W=$(mktemp -d); trap 'rm -rf "$W"' EXIT; cd "$W"
 NAME=IntelHybridCores; BID=io.github.rodgod-rr.IntelHybridCores; VER=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$S/Info.plist")
 FLAGS=(-arch x86_64 -mkernel -nostdinc -fno-builtin -fno-common -fno-stack-protector -mmacosx-version-min=13.0 -mmmx -msse -msse2
        -DKERNEL -DKERNEL_PRIVATE -DDRIVER_PRIVATE -DAPPLE -DNeXT -DPRODUCT_NAME=$NAME -DMODULE_VERSION=$VER
-       -isystem $SDK/Headers -I$LILU -O2 -g)
+       -isystem "$SDK/Headers" -I"$LILU" -O2 -g)
 cat > info.c <<EOC
 #include <mach/mach_types.h>
 #include <mach/kmod.h>
@@ -26,10 +26,10 @@ EOC
 clang "${FLAGS[@]}" -c info.c -o info.o
 CXX=(-std=gnu++17 -nostdinc++ -fno-exceptions -fno-rtti -fapple-kext -Wall -Wno-deprecated-declarations -Wno-unused-parameter)
 clang++ "${FLAGS[@]}" "${CXX[@]}" -c "$S/src/IntelHybridCores.cpp" -o hc.o
-clang++ "${FLAGS[@]}" "${CXX[@]}" -c $LILU/Library/plugin_start.cpp -o plugin_start.o
+clang++ "${FLAGS[@]}" "${CXX[@]}" -c "$LILU/Library/plugin_start.cpp" -o plugin_start.o
 K=$NAME.kext; mkdir -p $K/Contents/MacOS; cp "$S/Info.plist" $K/Contents/
 clang++ -arch x86_64 -mkernel -nostdlib -static -Xlinker -kext -Xlinker -export_dynamic -mmacosx-version-min=13.0 \
-  info.o hc.o plugin_start.o $SDK/Library/x86_64/libkmod.a -lcc_kext -o $K/Contents/MacOS/$NAME
+  info.o hc.o plugin_start.o "$SDK/Library/x86_64/libkmod.a" -lcc_kext -o "$K/Contents/MacOS/$NAME"
 codesign -f -s - $K >/dev/null 2>&1 || true
 plutil -lint $K/Contents/Info.plist >/dev/null
 mkdir -p "$OUT"; rm -rf "$OUT/$K"; cp -R $K "$OUT/"; echo "$OUT/$K"; md5 -q "$OUT/$K/Contents/MacOS/$NAME"
