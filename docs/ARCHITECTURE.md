@@ -220,6 +220,7 @@ unmatched ACPI processors get ids from 64 upward so Activity Monitor sorts them 
 | `debug.hc_smt` | int | RW, ANYBODY | `smtSysctl` | Registered only if `gSmtAware` |
 | `debug.hc_power` | string | RW, ANYBODY | `powerSysctl` | `"B,A"` to enable, `"0"` to disable |
 | `debug.hc_kver` | string | RD, ANYBODY | `kverSysctl` | Kext version, Darwin major, `offsets signature|table`, the four scheduler offsets and the state; filled at the end of `hcInstall` |
+| `debug.hc_selftest` | string | RD, ANYBODY | `selftestSysctl` | Consistency check of the installed state: masks disjoint and non-empty, SMT sibling map symmetric, `mig == pref + 8`, every strict offset non-zero; `ok` or `FAIL` plus every offset in use |
 
 `debug.hc_stat` layout, in order: `state <n>`, `strict-ok`, `smt|smt-off`, `mode <n>`, `auto`,
 `P 0x..`, `E 0x..`, `off sig|tab` (which offsets are in use), `| bg E/P`, `| fg P/E`,
@@ -323,6 +324,22 @@ Verification done on macOS 26.7.3 (25G342): the algorithm was replayed offline a
 returns `0x8a0, 0x8a8, 0x434, 0x618` for every plausible function start, i.e. the same values the
 table uses. Runtime confirmation is `-hcresolve` in the boot-args: the log line must end in
 `(same as table)`.
+
+Strict mode (plan 1.1 stage 2) is resolved the same way: the dualq table still has to point at
+`choose_processor_smt`, but its `choose_thread` / `thread_avoid_processor` bodies are now scanned.
+`resolveDualqOffsets()` takes `processor.pset`, `pset.main_rq` and `processor.bound_rq` from the c1
+signature, then `run_queue.count`, `run_queue.queues` and `processor.must_idle` from the first in-range
+candidate at or after c1 (the table keeps them at +83, +96 and +292 bytes), and
+`thread.bound_processor` from the first `mov disp32(%rsi),%r14` in the first 0x20 bytes. Every value is
+range- and alignment-checked; `tools/verify-strict-resolve.py` replays the algorithm offline over 768
+possible function starts and requires a single outcome equal to the table. `processor.current_pri`
+stays table-only (`-hcforce` may keep the full table), because `mov disp8(%rsi),%eax` alone cannot be
+pinned to the right instruction.
+
+Persistence (plan phase 2, userspace only): `tools/install-persist.sh` installs a LaunchDaemon that
+runs `tools/hc-persist.sh` at boot and applies `hc_mode`, `hc_power` and `hc_smt` from
+`/Library/Application Support/IntelHybridCores/settings.plist`. Nothing in the boot path depends on
+it: if the kext is missing or a value is rejected the script logs and exits.
 
 Same increment, smaller items (plan 1.2/1.4/1.7/1.8): `debug.hc_kver`; `-hcforce`; atomic counter
 increments; null guards at the top of the three hooks; `tools/soak.sh` (mixed load, periodic

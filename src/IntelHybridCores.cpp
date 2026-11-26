@@ -228,6 +228,66 @@ static bool avHook(void *processor, void *thread, int reason) {   // sched_dualq
 	return false;
 }
 
+// Strict-mode offsets, same philosophy as the scheduler set: signatures with wildcard displacements,
+// unique-value checks inside one function, and no install when anything is off.
+//   c1: movq disp8(%rdi),%r8 / lea disp32(%r8),%rdi / movl disp32(%rcx),%edx
+//       -> processor.pset, pset.main_rq, processor.bound_rq
+//   c2: cmpl $0,disp8(%rdi)          run_queue.count      c3: movq disp8(%rdi,%rax,8)  run_queue.queues
+//   c4: movb $1,disp8(%rcx)          processor.must_idle   a1: movq disp32(%rsi),%r14   thread.bound_processor
+static bool matchAt(const uint8_t *p, const uint8_t *pat, uint64_t wild, size_t n);
+static uint32_t readDisp(const uint8_t *p, size_t off, size_t len);
+static bool hasBytes(mach_vm_address_t fn, size_t len, const uint8_t *pat, size_t n);
+static bool resolveDualqOffsets(mach_vm_address_t ct, mach_vm_address_t av, mach_vm_address_t fn) {
+	static const uint8_t c1[] {0x4c, 0x8b, 0x47, 0, 0x49, 0x8d, 0xb8, 0, 0, 0, 0, 0x8b, 0x91, 0, 0, 0, 0};
+	constexpr uint64_t c1w = (1ULL << 3) | (1ULL << 7) | (1ULL << 8) | (1ULL << 9) | (1ULL << 10) |
+	                         (1ULL << 13) | (1ULL << 14) | (1ULL << 15) | (1ULL << 16);
+	static const uint8_t c2[] {0x83, 0x7f, 0, 0x00}; constexpr uint64_t c2w = 1ULL << 2;
+	static const uint8_t c3[] {0x48, 0x8b, 0x44, 0xc7, 0}; constexpr uint64_t c3w = 1ULL << 4;
+	static const uint8_t c4[] {0xc6, 0x41, 0, 0x01}; constexpr uint64_t c4w = 1ULL << 2;
+	static const uint8_t a1[] {0x4c, 0x8b, 0xb6, 0, 0, 0, 0};
+	constexpr uint64_t a1w = (1ULL << 3) | (1ULL << 4) | (1ULL << 5) | (1ULL << 6);
+	static const uint8_t p1[] {0x8b, 0x46, 0}; constexpr uint64_t p1w = 1ULL << 2;
+
+	const auto *c = reinterpret_cast<const uint8_t *>(ct);
+	const auto *a = reinterpret_cast<const uint8_t *>(av);
+	const auto *f = reinterpret_cast<const uint8_t *>(fn);
+
+	size_t at = 0;
+	bool found = false;
+	for (size_t i = 0; i + sizeof(c1) <= 0x200 && !found; i++)
+		if (matchAt(c + i, c1, c1w, sizeof(c1))) { at = i; found = true; }
+	if (!found) return false;
+	const uint32_t pset = c[at + 3], mainRq = readDisp(c + at, 7, 4), boundRq = readDisp(c + at, 13, 4);
+	if (!pset || (pset & 7) || pset > 0x80) return false;
+	if ((mainRq & 7) || mainRq < 0x40 || mainRq > 0x400) return false;
+	if ((boundRq & 7) || boundRq <= mainRq || boundRq > 0x800) return false;
+
+	// The table's relative layout puts these three shortly after c1 (+83, +96, +292 bytes), so the first
+	// in-range candidate from c1 onwards is the right one; anything else stays unresolved.
+	auto first = [](const uint8_t *base, size_t from, size_t to, const uint8_t *pat, uint64_t wild, size_t plen,
+	               size_t dispAt, size_t dispLen, uint32_t lo, uint32_t hi, uint32_t above) -> uint32_t {
+		for (size_t i = from; i + plen <= to; i++) {
+			if (!matchAt(base + i, pat, wild, plen)) continue;
+			const uint32_t v = dispLen == 1 ? base[i + dispAt] : readDisp(base, i + dispAt, dispLen);
+			if (v >= lo && v <= hi && (!above || v > above)) return v;
+		}
+		return 0;
+	};
+	const uint32_t count = first(c, at, at + 0x300, c2, c2w, sizeof(c2), 2, 1, 0x08, 0x80, 0);
+	const uint32_t queues = first(c, at, at + 0x300, c3, c3w, sizeof(c3), 4, 1, 0x08, 0x100, count);
+	const uint32_t mustIdle = first(c, at, at + 0x300, c4, c4w, sizeof(c4), 2, 1, 0x40, 0xff, pset);
+	const uint32_t boundProc = first(a, 0, 0x20, a1, a1w, sizeof(a1), 3, 4, 0x100, 0x800, 0);
+	(void)p1w;
+	if (!count || !queues || !mustIdle || !boundProc || (boundProc & 7)) return false;
+	// processor.current_pri stays table-only: "mov disp8(%rsi),%eax" is too generic to pin safely.
+	if (!hasBytes(fn, 0x400, p1, sizeof(p1))) return false;
+
+	kProcPset = pset; kPsetMainRq = mainRq; kProcBoundRq = boundRq;
+	kRqCount = count; kRqQueues = queues; kProcMustIdle = mustIdle;
+	kThBoundProc = boundProc;
+	return true;
+}
+
 // ---- hw.perflevel
 static volatile int gPerfOn = 2;   // 0 off, 1 all, 2 all but machdep.cpu totals (default: About This Mac maps machdep.cpu.core_count + SMBIOS type to a marketing name, 10 cores -> "Xeon W 10-Core"), 3 all but hw.physicalcpu
 static uint32_t gTyLog[2] {}, gTyPhys[2] {}, gTyL2Share[2] {}, gTyCache[2][4] {};
@@ -305,6 +365,20 @@ static int kverSysctl SYSCTL_HANDLER_ARGS { return sysctl_handle_string(oidp, gK
 SYSCTL_PROC(_debug, OID_AUTO, hc_kver, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_ANYBODY | CTLFLAG_LOCKED, nullptr, 0, kverSysctl, "A", "");
 static int logSysctl SYSCTL_HANDLER_ARGS { return sysctl_handle_string(oidp, gLog, 0, req); }
 SYSCTL_PROC(_debug, OID_AUTO, hc_log, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_ANYBODY | CTLFLAG_LOCKED, nullptr, 0, logSysctl, "A", "");
+static int selftestSysctl SYSCTL_HANDLER_ARGS {
+	char s[256];
+	int ok = gPMask && gEMask && !(gPMask & gEMask) && kMigOff == kPrefOff + 8 && kSchedPriOff && kProcPrimary;
+	for (uint64_t m = gPSecMask; m && ok; m &= m - 1) {
+		const uint32_t id = (uint32_t)__builtin_ctzll(m);
+		if (id >= 64 || !((gPPrimMask >> gSib[id]) & 1)) ok = 0;
+	}
+	if (gPPrimMask & gPSecMask) ok = 0;
+	snprintf(s, sizeof(s), "%s state %u off %s pref 0x%x mig 0x%x pri 0x%x prim 0x%x pset 0x%x mainrq 0x%x boundrq 0x%x rq 0x%x/0x%x mustidle 0x%x boundproc 0x%x curpri 0x%x",
+	         ok ? "ok" : "FAIL", gState, gOffResolved ? "sig" : "tab", kPrefOff, kMigOff, kSchedPriOff, kProcPrimary,
+	         kProcPset, kPsetMainRq, kProcBoundRq, kRqCount, kRqQueues, kProcMustIdle, kThBoundProc, kProcCurPri);
+	return sysctl_handle_string(oidp, s, 0, req);
+}
+SYSCTL_PROC(_debug, OID_AUTO, hc_selftest, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_ANYBODY | CTLFLAG_LOCKED, nullptr, 0, selftestSysctl, "A", "");
 static int smtSysctl SYSCTL_HANDLER_ARGS {
 	int v = gSmtOn; const int e = sysctl_handle_int(oidp, &v, 0, req);
 	if (!e && req->newptr) { gSmtOn = v ? 1 : 0; hcLog("smt %s", gSmtOn ? "on" : "off"); }
@@ -582,8 +656,16 @@ static void schedInstall(KernelPatcher &patcher, mach_vm_address_t fn) {
 		static const uint8_t c4[] {0xc6, 0x41, 0x71, 0x01};             // movb $1,0x71(%rcx)      processor.must_idle
 		static const uint8_t a1[] {0x4c, 0x8b, 0xb6, 0xb0, 0x04, 0x00, 0x00};   // movq 0x4b0(%rsi),%r14  thread.bound_processor
 		static const uint8_t p1[] {0x8b, 0x46, 0x30};                   // movl 0x30(%rsi),%eax    processor.current_pri
-		if (ct && av && hasBytes(ct, 0x20, c1, sizeof(c1)) && hasBytes(ct, 0x140, c2, sizeof(c2)) && hasBytes(ct, 0x140, c3, sizeof(c3)) &&
-		    hasBytes(ct, 0x140, c4, sizeof(c4)) && hasBytes(av, 0x20, a1, sizeof(a1)) && hasBytes(fn, 0x400, p1, sizeof(p1))) {
+		bool strictRoute = false, strictResolved = false;
+		if (ct && av) {
+			const bool strictTable = hasBytes(ct, 0x20, c1, sizeof(c1)) && hasBytes(ct, 0x140, c2, sizeof(c2)) && hasBytes(ct, 0x140, c3, sizeof(c3)) &&
+			                        hasBytes(ct, 0x140, c4, sizeof(c4)) && hasBytes(av, 0x20, a1, sizeof(a1)) && hasBytes(fn, 0x400, p1, sizeof(p1));
+			strictResolved = !strictTable && !checkKernelArgument("-hcnoresolve") && resolveDualqOffsets(ct, av, fn);
+			strictRoute = strictTable || strictResolved;
+			if (strictResolved) hcLog("offsets: strict resolved pset 0x%x mainrq 0x%x boundrq 0x%x rq 0x%x/0x%x mustidle 0x%x boundproc 0x%x curpri 0x%x",
+			                         kProcPset, kPsetMainRq, kProcBoundRq, kRqCount, kRqQueues, kProcMustIdle, kThBoundProc, kProcCurPri);
+		}
+		if (strictRoute) {
 			gCtOrg = patcher.routeFunction(ct, reinterpret_cast<mach_vm_address_t>(ctHook), true);
 			if (patcher.getError() == KernelPatcher::Error::NoError) {
 				gAvOrg = patcher.routeFunction(av, reinterpret_cast<mach_vm_address_t>(avHook), true);
@@ -604,6 +686,7 @@ static void schedInstall(KernelPatcher &patcher, mach_vm_address_t fn) {
 static void hcInstall(KernelPatcher &patcher) {
 	sysctl_register_oid(&sysctl__debug_hc_mode); sysctl_register_oid(&sysctl__debug_hc_stat); sysctl_register_oid(&sysctl__debug_hc_log);
 	sysctl_register_oid(&sysctl__debug_hc_kver);
+	sysctl_register_oid(&sysctl__debug_hc_selftest);
 	uint32_t a, b, c, d;
 	cpuidx(7, 0, a, b, c, d);
 	if (!((d >> 15) & 1)) { gState = 4; hcLog("not a hybrid CPU (CPUID.07H:EDX[15] = 0), nothing to do"); return; }
