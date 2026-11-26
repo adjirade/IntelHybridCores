@@ -33,7 +33,7 @@ kv() { printf '%s: ' "$1"; sysctl -n "$1" 2>/dev/null || echo "unavailable"; }
   nvram boot-args 2>/dev/null || echo unavailable
 
   sec "hc sysctls"
-  for k in debug.hc_kver debug.hc_stat debug.hc_log debug.hc_mode debug.hc_perf debug.hc_smt debug.hc_power; do
+  for k in debug.hc_kver debug.hc_selftest debug.hc_stat debug.hc_log debug.hc_mode debug.hc_perf debug.hc_smt debug.hc_power; do
     kv "$k"
   done
 
