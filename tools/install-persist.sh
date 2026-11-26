@@ -12,6 +12,7 @@ S=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 CONFDIR="/Library/Application Support/IntelHybridCores"
 PLIST="/Library/LaunchDaemons/org.intelhybridcores.persist.plist"
 BOOTPLIST="/Library/LaunchDaemons/org.intelhybridcores.bootlog.plist"
+APPLIST="/Library/LaunchDaemons/org.intelhybridcores.apprules.plist"
 
 MODE=${1:-2}
 POWER=${2:-0}
@@ -20,8 +21,10 @@ SMT=${3:-1}
 install -d -m 755 /usr/local/libexec "$CONFDIR"
 install -m 755 "$S/tools/hc-persist.sh" /usr/local/libexec/hc-persist.sh
 install -m 755 "$S/tools/boot-log.sh" /usr/local/libexec/hc-boot-log.sh
+install -m 755 "$S/tools/hc-app-rules.sh" /usr/local/libexec/hc-app-rules.sh
 install -m 644 -o root -g wheel "$S/install/org.intelhybridcores.persist.plist" "$PLIST"
 install -m 644 -o root -g wheel "$S/install/org.intelhybridcores.bootlog.plist" "$BOOTPLIST"
+install -m 644 -o root -g wheel "$S/install/org.intelhybridcores.apprules.plist" "$APPLIST"
 
 if [ ! -f "$CONFDIR/settings.plist" ]; then
   cat >"$CONFDIR/settings.plist" <<EOF
@@ -40,13 +43,27 @@ else
   echo "kept existing $CONFDIR/settings.plist"
 fi
 
-for p in "$PLIST" "$BOOTPLIST"; do
+if [ ! -f "$CONFDIR/app-rules.plist" ]; then
+  cat >"$CONFDIR/app-rules.plist" <<'EOF'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>default</key><integer>2</integer>
+</dict>
+</plist>
+EOF
+  echo "wrote $CONFDIR/app-rules.plist (add <key>bundle.id</key><integer>mode</integer> entries)"
+else
+  echo "kept existing $CONFDIR/app-rules.plist"
+fi
+
+for p in "$PLIST" "$BOOTPLIST" "$APPLIST"; do
   launchctl bootout system "$p" 2>/dev/null || true
   launchctl bootstrap system "$p"
 done
-launchctl kickstart -k system/org.intelhybridcores.bootlog || true
-launchctl kickstart -k system/org.intelhybridcores.persist || true
+for l in bootlog persist apprules; do launchctl kickstart -k "system/org.intelhybridcores.$l" || true; done
 
-echo "installed $PLIST and $BOOTPLIST"
+echo "installed $PLIST, $BOOTPLIST and $APPLIST"
 echo "boot log: /var/log/intelhybridcores-boots.log"
 echo "settings: $CONFDIR/settings.plist (edit and re-run this script to change what boots)"

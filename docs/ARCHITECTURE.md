@@ -341,6 +341,14 @@ runs `tools/hc-persist.sh` at boot and applies `hc_mode`, `hc_power` and `hc_smt
 `/Library/Application Support/IntelHybridCores/settings.plist`. Nothing in the boot path depends on
 it: if the kext is missing or a value is rejected the script logs and exits.
 
+Per-application rules (plan phase 4) are userspace as well: `tools/hc-app-rules.sh` polls the
+frontmost application with `lsappinfo` every `HC_RULES_INTERVAL` seconds (default 2) and applies the
+`hc_mode` found in `/Library/Application Support/IntelHybridCores/app-rules.plist` — a `default` key
+plus one integer per bundle id — logging only transitions to
+`/var/log/intelhybridcores-apps.log`. The kernel needs no IOUserClient for this, and a wrong rule can
+only change a mode. `tools/install-persist.sh <mode> <power> <smt>` installs all three daemons
+(`persist`, `bootlog`, `apprules`); the two one-shot ones exit 0 after running.
+
 Boot-loop detection (plan 1.3) is userspace on purpose: the kext never writes NVRAM, because a
 mistake there costs a boot rather than a log line. `tools/boot-log.sh` appends one CSV line per boot
 (timestamp, `kern.boottime`, uptime, `debug.hc_kver`) to `/var/log/intelhybridcores-boots.log` and
