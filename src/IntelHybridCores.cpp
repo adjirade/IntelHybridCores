@@ -483,12 +483,15 @@ static IOService *gPwrSrc = nullptr;
 static thread_call_t gPwrTc = nullptr;
 static volatile int gLastAC = -1;
 static void pwrCheck() {
-	if (!gPowerAuto || gState != 1 || !gPwrSrc) return;
+	if (gState != 1 || !gPwrSrc) return;
 	auto conn = OSDynamicCast(OSBoolean, gPwrSrc->getProperty("ExternalConnected"));
 	if (!conn) return;
 	const int ac = conn->isTrue() ? 1 : 0;
 	if (ac == gLastAC) return;
 	gLastAC = ac;
+	// The source is recorded even without auto mode, so debug.hc_telemetry reports a real "ac" value;
+	// only the mode change below belongs to the auto-mode feature.
+	if (!gPowerAuto) return;
 	int m = ac ? gAcMode : gBatMode;
 	m = m < 0 ? 0 : m > 4 ? 4 : m;
 	if (m == 4 && !gStrictOk) m = 3;
