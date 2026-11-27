@@ -1,0 +1,17 @@
+# mode 1, 10 s per scenario, 2026-11-27 11:00:01 +0700
+debug.hc_stat: state 1 strict-ok smt mode 1 P 0xfff E 0xf000 off sig | bg E/P 5198837/25949885 | fg P/E 79560474/14234611 | utility E/P 5928/18686 | strict refused 1906226 moved 2266629 swapped 282234 boost 67416 | smt prim 75268890 sec-free 0 sec-cont 4291584
+## idle
+P   254% E    35% | per CPU: 55 0 52 0 46 0 37 0 31 0 32 0 11 9 8 6
+debug.hc_stat: state 1 strict-ok smt mode 1 P 0xfff E 0xf000 off sig | bg E/P 5200361/25950778 | fg P/E 79560474/14234611 | utility E/P 5928/18686 | strict refused 1906226 moved 2266629 swapped 282234 boost 67416 | smt prim 75268890 sec-free 0 sec-cont 4291584
+## bg4
+P   389% E   303% | per CPU: 67 1 61 2 62 2 68 2 59 2 61 2 69 74 77 82
+debug.hc_stat: state 1 strict-ok smt mode 1 P 0xfff E 0xf000 off sig | bg E/P 5208265/25984544 | fg P/E 79560474/14234611 | utility E/P 5928/18686 | strict refused 1906226 moved 2266629 swapped 282234 boost 67416 | smt prim 75268890 sec-free 0 sec-cont 4291584
+## bg8
+P   705% E   371% | per CPU: 92 15 90 24 91 26 90 28 89 33 91 35 91 92 94 94
+debug.hc_stat: state 1 strict-ok smt mode 1 P 0xfff E 0xf000 off sig | bg E/P 5243256/26168236 | fg P/E 79560474/14234611 | utility E/P 5928/18686 | strict refused 1906226 moved 2266629 swapped 282234 boost 67416 | smt prim 75268890 sec-free 0 sec-cont 4291584
+## fg4_bg8
+P   987% E   387% | per CPU: 96 75 96 65 97 68 95 70 95 76 97 57 97 97 97 97
+debug.hc_stat: state 1 strict-ok smt mode 1 P 0xfff E 0xf000 off sig | bg E/P 5522908/27120614 | fg P/E 79560474/14234611 | utility E/P 5928/18686 | strict refused 1906226 moved 2266629 swapped 282234 boost 67416 | smt prim 75268890 sec-free 0 sec-cont 4291584
+## fg1
+P   289% E    77% | per CPU: 72 0 44 0 40 0 66 0 35 0 31 0 24 26 14 13
+debug.hc_stat: state 1 strict-ok smt mode 1 P 0xfff E 0xf000 off sig | bg E/P 5524494/27121635 | fg P/E 79560474/14234611 | utility E/P 5928/18686 | strict refused 1906226 moved 2266629 swapped 282234 boost 67416 | smt prim 75268890 sec-free 0 sec-cont 4291584

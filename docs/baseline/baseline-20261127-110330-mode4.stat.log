@@ -1,0 +1,5 @@
+# mode 4, 10 s per scenario, 2026-11-27 11:03:30 +0700
+debug.hc_stat: state 1 strict-ok smt mode 4 P 0xfff E 0xf000 off sig | bg E/P 6370320/29761931 | fg P/E 82445615/14988567 | utility E/P 9966/21891 | strict refused 1906243 moved 2842467 swapped 282237 boost 67416 | smt prim 78063589 sec-free 0 sec-cont 4382026
+## idle
+P   247% E    22% | per CPU: 44 0 43 0 39 0 37 0 44 0 39 0 10 5 4 3
+debug.hc_stat: state 1 strict-ok smt mode 4 P 0xfff E 0xf000 off sig | bg E/P 6372098/29761947 | fg P/E 82650283/15015898 | utility E/P 10846/22126 | strict refused 1908739 moved 2842676 swapped 282783 boost 67416 | smt prim 78263041 sec-free 0 sec-cont 4387242

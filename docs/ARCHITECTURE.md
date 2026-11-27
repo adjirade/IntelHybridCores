@@ -371,6 +371,20 @@ guard is an off switch rather than a valve. The boot argument on this install is
 out of a genuine contention storm. The mode-2 soak in the same file leaves `refused` and `boost` at
 zero, which is the intended scoping: the guard only counts the strict mode-4 paths.
 
+HWP energy-performance preference (plan phase 3): `hchwp=P,E` sets `IA32_HWP_REQUEST[31:24]` per core
+type, and the CPU -> type map it uses is the same CPUID.1Ah one the scheduler got, so a CPU the probe
+did not classify is skipped instead of guessed. Three gates are checked on every CPU before the MSR is
+even read: `CPUID.06H:EAX[7]` (the HWP MSRs exist), `[10]` (the EPP field exists) and
+`IA32_PM_ENABLE[0]` (HWP is enabled). The last one decides everything: `IA32_PM_ENABLE` (0x770) is
+R/W1-Once, is 0 at power-on, and macOS never sets it, while every other HWP MSR raises #GP until it is
+set — a wrong access is a fault, not a degraded hint. So the plugin refuses to touch 0x774 unless that
+bit is already 1, and `-hchwpenable`, which sets it irreversibly until the next reset, is a separate and
+explicit argument. Only bits 31:24 are modified, leaving min/max/desired and the activity window at the
+platform's values; each write is read back and compared, and `debug.hc_hwp` reports the per-CPU
+counters (applied, failed, not-enabled, no-hwp, no-epp, bad-type). Off by default: without `hchwp=` no
+MSR is read or written at all. Not yet observed on hardware — the first boot with the argument and its
+`debug.hc_hwp` line are the test, and dropping the argument restores the previous behaviour.
+
 Sleep/wake (plan 1.5b) has no kernel hook by design: the battery poll is a self-rescheduling
 `thread_call` and the masks are static, so what can regress is the observable state. `tools/wake-check.sh
 before` writes a snapshot and `... after` compares it once the machine has been woken, failing on a
@@ -395,6 +409,14 @@ whose `usec` field moves when the clock is stepped), `tools/modeswitch.sh` (mode
 cycling under load), a GitHub Actions build workflow and an issue template asking for
 `tools/collect-diag.sh` output.
 
+Benchmarks (plan phase 5) are generated, not transcribed: `tools/bench.sh` sweeps modes 0-4 over the
+`tools/baseline.sh` scenarios plus a synthetic compile (best of three, quiet and under eight background
+loops) and writes `docs/benchmarks.md`, while `tools/verify-topology.sh` asserts the reported topology
+(13 checks: 10 physical / 16 logical CPUs, two perflevels, 6 and 4 cores, 12 and 4 threads, both
+masks, `state 1`, strict mode available) so a regression in the totals or labels fails instead of
+passing quietly. Geekbench, a small VM and package power stay manual; the generated file lists them as
+not run rather than guessing.
+
 Still table-only (they disable, rather than corrupt, on an unknown kernel): the strict-mode offsets
 `pset 0x28`, `main_rq 0x110`, `bound_rq 0x268`, `rq.count 0x18`, `rq.queues 0x20`, `must_idle 0x71`,
 `thread.bound_processor 0x4b0`, `processor.current_pri 0x30`, plus the two offset-0 fields
@@ -416,11 +438,10 @@ leaves strict mode unavailable (mode 4 falls back to 3), which the existing log 
   configuration on this laptop (i7-13620H) is CTR **enabled with `ctrsmt=off`**, which yields
   `state 1 strict-ok smt mode 2 P 0xfff E 0xf000`, 10 cores / 16 threads. Both configurations are
   valid; the code only cares that E-cores are primaries.
-- Plan phase 3 (per-core HWP energy-performance hints for E-cores) is deliberately **not**
-  implemented. Choosing the right `IA32_HWP_REQUEST` value per logical CPU needs a runtime map from
-  CPU number to core type that is already validated for scheduling, and a wrong write hangs the
-  machine instead of degrading, so the placement win from the scheduler hooks is taken without it.
-  Nothing in the current build touches an MSR.
+- Plan phase 3 (per-core HWP energy-performance hints) is implemented as an opt-in write of
+  `IA32_HWP_REQUEST[31:24]` (`hchwp=P,E`), gated on HWP actually being enabled on the CPU; the gates
+  and the reasons for them are in "HWP energy-performance preference" above. It is off unless the
+  boot argument is given, so the placement win from the scheduler hooks still stands on its own.
 - For the boot-loop counter (plan 1.3): the kext runs at patcher load, before `IODTNVRAM` is
   guaranteed to be published, and writes there are not available through a public early API. The
   realistic designs are (a) a root daemon that writes an NVRAM variable after a successful boot and

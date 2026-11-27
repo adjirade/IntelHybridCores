@@ -1,0 +1,17 @@
+# mode 3, 10 s per scenario, 2026-11-27 11:07:44 +0700
+debug.hc_stat: state 1 strict-ok smt mode 3 P 0xfff E 0xf000 off sig | bg E/P 7154290/32258889 | fg P/E 84606694/15461753 | utility E/P 10946/22191 | strict refused 1912358 moved 3136305 swapped 283707 boost 67416 | smt prim 80161289 sec-free 0 sec-cont 4445405
+## idle
+P   263% E    27% | per CPU: 49 0 41 0 42 0 46 0 39 0 44 0 13 8 4 3
+debug.hc_stat: state 1 strict-ok smt mode 3 P 0xfff E 0xf000 off sig | bg E/P 7155918/32259725 | fg P/E 84814046/15491023 | utility E/P 11845/22335 | strict refused 1912358 moved 3137478 swapped 283707 boost 67416 | smt prim 80363045 sec-free 0 sec-cont 4451001
+## bg4
+P   388% E   323% | per CPU: 63 2 63 2 60 2 61 2 65 2 64 2 76 79 84 84
+debug.hc_stat: state 1 strict-ok smt mode 3 P 0xfff E 0xf000 off sig | bg E/P 7167333/32289212 | fg P/E 85030780/15536332 | utility E/P 12512/22889 | strict refused 1912358 moved 3153016 swapped 283707 boost 67416 | smt prim 80575766 sec-free 0 sec-cont 4455014
+## bg8
+P   718% E   371% | per CPU: 92 19 91 23 90 29 90 30 91 32 89 42 91 93 93 94
+debug.hc_stat: state 1 strict-ok smt mode 3 P 0xfff E 0xf000 off sig | bg E/P 7201935/32468666 | fg P/E 85257644/15583892 | utility E/P 12949/23713 | strict refused 1912358 moved 3186620 swapped 283707 boost 67416 | smt prim 80796420 sec-free 0 sec-cont 4461224
+## fg4_bg8
+P   956% E   384% | per CPU: 96 61 95 63 96 60 94 61 93 72 93 71 96 96 96 96
+debug.hc_stat: state 1 strict-ok smt mode 3 P 0xfff E 0xf000 off sig | bg E/P 7504126/33461651 | fg P/E 85692327/15768842 | utility E/P 13642/24663 | strict refused 1912358 moved 3381050 swapped 283707 boost 67416 | smt prim 81215052 sec-free 0 sec-cont 4477275
+## fg1
+P   288% E    56% | per CPU: 41 0 43 0 67 0 39 0 39 0 57 0 24 13 13 6
+debug.hc_stat: state 1 strict-ok smt mode 3 P 0xfff E 0xf000 off sig | bg E/P 7505834/33462740 | fg P/E 85923260/15807124 | utility E/P 14565/24848 | strict refused 1912358 moved 3382022 swapped 283707 boost 67416 | smt prim 81437876 sec-free 0 sec-cont 4485384

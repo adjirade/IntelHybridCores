@@ -37,6 +37,8 @@ Power with 8 background loops for 20 s (CPU package):
 
 Mode 4 halves package power under heavy background load (less heat and fan noise, P-cores free), but background work takes longer and uses slightly more energy overall: Intel E-cores at turbo are not nearly as efficient as Apple's. Idle, both modes are equal (~9.5 W on battery).
 
+The usage table and the topology checks can be regenerated on a live machine with `tools/bench.sh` (all five modes, plus a synthetic compile) and `tools/verify-topology.sh`; the last run is in [`docs/benchmarks.md`](docs/benchmarks.md).
+
 ## Modes
 
 `sysctl debug.hc_mode=N` changes it live; boot-arg `hcmode=N` sets the boot mode (default **2**).
@@ -66,7 +68,7 @@ Real-time threads (audio, video) are never touched. A background thread promoted
 
 The default is 2 because of About This Mac (see Pitfalls).
 
-Other boot-args: `-hcoff` (all off), `-hcschedoff` (no scheduler hooks), `-hcperfoff` (no `hw.perflevel`, totals or labels), `-hcresolve` (resolve the scheduler offsets from signatures even when the built-in table already matches) and `-hcforce` (keep the table offsets even when the signature check fails).
+Other boot-args: `-hcoff` (all off), `-hcschedoff` (no scheduler hooks), `-hcperfoff` (no `hw.perflevel`, totals or labels), `-hcresolve` (resolve the scheduler offsets from signatures even when the built-in table already matches), `-hcforce` (keep the table offsets even when the signature check fails), and `hchwp=P,E` (0–255, off by default) for the HWP energy-performance preference, with `-hchwpenable` to turn HWP on when the firmware left it off.
 
 ## Install
 
@@ -82,7 +84,7 @@ sysctl debug.hc_stat debug.hc_log hw.nperflevels hw.perflevel1.name hw.physicalc
 
 `debug.hc_kver` reports the loaded version and whether each scheduler offset came from the built-in table or from the signature scan; `debug.hc_selftest` re-checks every installed offset against the kernel bytes (`ok … off sig` means the signature resolution and the table agree). `debug.hc_boost` sets the mode 4 guard threshold at runtime and can also be stored in `/Library/Application Support/IntelHybridCores/settings.plist` (see `tools/install-persist.sh`) to survive a reboot.
 
-Reference binary 0.5.1 (tested on macOS 26.7.3 / 25G342): [`dist/`](dist). Version 0.1.0 (without HyperThreading, totals or `hcpower`) is in the git history. To build: `DEPS=/folder/with/MacKernelSDK+Lilu.kext bash build.sh`.
+Reference binary 0.6.0 (tested on macOS 26.7.3 / 25G342): [`dist/`](dist). Version 0.1.0 (without HyperThreading, totals or `hcpower`) is in the git history. To build: `DEPS=/folder/with/MacKernelSDK+Lilu.kext bash build.sh`.
 
 ## How it works (and how to port it to another version)
 
@@ -115,7 +117,12 @@ That topology is built before any kext loads and is left alone. IntelHybridCores
 ### 4. Activity Monitor
 Activity Monitor reads the IODeviceTree `cpus` service and, on each child, `cluster-type` (data `"P"`/`"E"`; byte `'E'` = Efficiency, `'P'` = Performance, `'M'` = a third type) and `logical-cpu-id`. Then it **sorts all children by `logical-cpu-id`**. On a PC the children are the ACPI processors (`C000@0`, `C00C@38`… the unit address is the x2APIC id), and ACPI usually declares more processors than exist; the unused ones get ids 64+ so they sort last.
 
-### 5. Battery ↔ AC
+### 5. HWP energy-performance preference (opt-in)
+`IA32_HWP_REQUEST` (0x774) carries an energy-performance preference hint per logical CPU: 0 asks for performance, 0xFF for energy efficiency. The shapes of the two core types differ enough that one value cannot suit both, so `hchwp=P,E` (for example `hchwp=32,200`) lets each type sit at its own point on that curve, and `debug.hc_hwp` reports what every CPU accepted.
+
+It is off unless asked for, and it writes only where HWP already runs. `CPUID.06H:EAX[7]` says whether the HWP MSRs exist, `[10]` whether the EPP field does, and `IA32_PM_ENABLE[0]` (0x770) whether they are legal: that bit is R/W1-Once, is 0 at power-on, and macOS never sets it, so a write to 0x774 before it is set raises #GP. The plugin therefore checks all three on each CPU and does nothing when HWP is disabled; `-hchwpenable` sets the bit itself, which hands the frequency decision to the hardware and cannot be undone before the next reset. Only bits 31:24 of `IA32_HWP_REQUEST` are written (min/max/desired and the activity window keep the platform's values), each write is read back and counted, and a CPU whose type the probe did not classify is skipped rather than guessed.
+
+### 6. Battery ↔ AC
 The battery service (`IOPMPowerSource`, e.g. `AppleSmartBattery`) is published once at boot: the publish notification does **not** fire again on plug/unplug. IntelHybridCores keeps the service and reads `ExternalConnected` every 5 s (`thread_call`).
 
 ### Pitfalls (each one cost a panic or a failed test)

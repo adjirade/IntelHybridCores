@@ -1,0 +1,17 @@
+# mode 4, 10 s per scenario, 2026-11-27 11:08:55 +0700
+debug.hc_stat: state 1 strict-ok smt mode 4 P 0xfff E 0xf000 off sig | bg E/P 7511956/33498718 | fg P/E 86020992/15829156 | utility E/P 14904/25089 | strict refused 1912358 moved 3387831 swapped 283707 boost 67416 | smt prim 81532343 sec-free 0 sec-cont 4488649
+## idle
+P   267% E    24% | per CPU: 45 0 44 0 41 0 42 0 45 0 48 0 10 6 6 3
+debug.hc_stat: state 1 strict-ok smt mode 4 P 0xfff E 0xf000 off sig | bg E/P 7513895/33498743 | fg P/E 86233681/15860336 | utility E/P 15916/25361 | strict refused 1914642 moved 3388216 swapped 284224 boost 67416 | smt prim 81738174 sec-free 0 sec-cont 4495507
+## bg4
+P   242% E   400% | per CPU: 41 0 41 0 36 0 38 0 50 0 35 0 100 100 100 100
+debug.hc_stat: state 1 strict-ok smt mode 4 P 0xfff E 0xf000 off sig | bg E/P 7527711/33499336 | fg P/E 86481840/15882004 | utility E/P 16281/26156 | strict refused 1969433 moved 3390426 swapped 296932 boost 67475 | smt prim 81983716 sec-free 0 sec-cont 4498124
+## bg8
+P    95% E   400% | per CPU: 22 0 16 0 14 0 16 0 13 0 13 0 100 100 100 100
+debug.hc_stat: state 1 strict-ok smt mode 4 P 0xfff E 0xf000 off sig | bg E/P 7550709/33499838 | fg P/E 86592864/15891414 | utility E/P 16396/26566 | strict refused 2072932 moved 3392404 swapped 319228 boost 67475 | smt prim 82093383 sec-free 0 sec-cont 4499481
+## fg4_bg8
+P   239% E   400% | per CPU: 43 1 39 0 35 0 35 0 41 0 44 0 100 100 100 100
+debug.hc_stat: state 1 strict-ok smt mode 4 P 0xfff E 0xf000 off sig | bg E/P 7562086/33500058 | fg P/E 86713368/15910566 | utility E/P 16659/27047 | strict refused 2155998 moved 3393239 swapped 330148 boost 67475 | smt prim 82208416 sec-free 0 sec-cont 4504952
+## fg1
+P   328% E    84% | per CPU: 46 0 61 0 66 0 44 0 61 0 48 0 31 22 18 13
+debug.hc_stat: state 1 strict-ok smt mode 4 P 0xfff E 0xf000 off sig | bg E/P 7563845/33500086 | fg P/E 86937543/15958676 | utility E/P 17519/27350 | strict refused 2158228 moved 3393594 swapped 330814 boost 67475 | smt prim 82422725 sec-free 0 sec-cont 4514818

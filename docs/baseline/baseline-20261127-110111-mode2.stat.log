@@ -1,0 +1,17 @@
+# mode 2, 10 s per scenario, 2026-11-27 11:01:11 +0700
+debug.hc_stat: state 1 strict-ok smt mode 2 P 0xfff E 0xf000 off sig | bg E/P 5532030/27160842 | fg P/E 79562448/14235419 | utility E/P 5928/18686 | strict refused 1906226 moved 2266629 swapped 282234 boost 67416 | smt prim 75270411 sec-free 0 sec-cont 4292037
+## idle
+P   279% E    31% | per CPU: 51 0 41 0 48 0 48 0 47 0 41 0 14 8 6 4
+debug.hc_stat: state 1 strict-ok smt mode 2 P 0xfff E 0xf000 off sig | bg E/P 5533729/27161650 | fg P/E 79762237/14267236 | utility E/P 5928/18686 | strict refused 1906226 moved 2267717 swapped 282234 boost 67416 | smt prim 75464272 sec-free 0 sec-cont 4297965
+## bg4
+P   380% E   325% | per CPU: 67 2 60 2 59 2 66 2 60 2 57 3 78 80 82 85
+debug.hc_stat: state 1 strict-ok smt mode 2 P 0xfff E 0xf000 off sig | bg E/P 5544729/27193104 | fg P/E 79986410/14311231 | utility E/P 5928/18686 | strict refused 1906226 moved 2283199 swapped 282234 boost 67416 | smt prim 75684868 sec-free 0 sec-cont 4301542
+## bg8
+P   693% E   374% | per CPU: 89 18 91 20 90 25 91 25 91 27 90 36 92 93 94 95
+debug.hc_stat: state 1 strict-ok smt mode 2 P 0xfff E 0xf000 off sig | bg E/P 5580752/27381130 | fg P/E 80219720/14355489 | utility E/P 5928/18686 | strict refused 1906226 moved 2318881 swapped 282234 boost 67416 | smt prim 75911973 sec-free 0 sec-cont 4307747
+## fg4_bg8
+P   976% E   388% | per CPU: 96 65 96 75 97 63 95 76 98 54 96 65 97 97 97 97
+debug.hc_stat: state 1 strict-ok smt mode 2 P 0xfff E 0xf000 off sig | bg E/P 5960235/28460200 | fg P/E 80687708/14549115 | utility E/P 5928/18686 | strict refused 1906226 moved 2551300 swapped 282234 boost 67416 | smt prim 76362753 sec-free 0 sec-cont 4324955
+## fg1
+P   325% E    92% | per CPU: 45 1 47 1 70 0 45 0 66 1 48 0 33 28 21 10
+debug.hc_stat: state 1 strict-ok smt mode 2 P 0xfff E 0xf000 off sig | bg E/P 5961799/28461393 | fg P/E 80943688/14599113 | utility E/P 5928/18686 | strict refused 1906226 moved 2552248 swapped 282234 boost 67416 | smt prim 76608418 sec-free 0 sec-cont 4335270

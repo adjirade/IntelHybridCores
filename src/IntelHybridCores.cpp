@@ -32,6 +32,9 @@
 //
 //  Boot-args: -hcoff (plugin off), -hcschedoff (no scheduler hooks), -hcperfoff (no hw.perflevel / labels),
 //  -hcsmtoff (no SMT-aware foreground scheduling on P-cores with HyperThreading).
+//  hchwp=P,E (0..255): set the HWP energy-performance preference per core type (P, E). Off by default; the
+//  hint is written only where HWP is already enabled, and -hchwpenable enables HWP itself (R/W1-Once, so it
+//  stays until the next reset). debug.hc_hwp reports what each CPU accepted.
 //  hcpower=bat,ac (e.g. hcpower=4,2): auto-switch mode by power source (battery→4, AC→2).
 //  sysctl: debug.hc_mode, debug.hc_stat, debug.hc_perf (0 off, 1 all, 2 not machdep.cpu totals, 3 not hw.physicalcpu; boot-arg hcperf=N), debug.hc_smt (1/0),
 //  debug.hc_power ("bat,ac" to enable, "0" to disable), debug.hc_log.
@@ -48,6 +51,7 @@
 #include <IOKit/IONotifier.h>
 #include <kern/thread_call.h>
 #include <sys/sysctl.h>
+#include <i386/proc_reg.h>   // rdmsr64 / wrmsr64
 
 // ---- log: last lines kept for sysctl debug.hc_log (IOLog of injected kexts often never reaches `log show`)
 static char gLog[1536];
@@ -167,6 +171,40 @@ static void *bestECpu() {   // idle E-core first, else the one running the lowes
 		if (pri < bestPri) { bestPri = pri; best = p; }
 	}
 	return best;
+}
+
+// ---- 3. HWP energy-performance preference per core type (opt-in: hchwp=P,E; no write by default).
+// The hint only exists where the hardware already runs HWP: IA32_PM_ENABLE (0x770) is R/W1-Once and is 0 at
+// power-on, and every other HWP MSR raises #GP until HWP_ENABLE is set, so each CPU is checked for
+// CPUID.06H:EAX[7] (HWP present), [10] (the EPP field exists) and IA32_PM_ENABLE[0] before any access.
+// Only IA32_HWP_REQUEST[31:24] is changed: min/max/desired and the activity window keep the values the
+// platform programmed. -hchwpenable sets HWP_ENABLE itself, which cannot be undone before the next reset.
+static constexpr uint32_t kMsrPmEnable = 0x770, kMsrHwpRequest = 0x774;
+static volatile uint32_t gHwpEppP = 0xffffffff, gHwpEppE = 0xffffffff;   // 0xffffffff = not requested
+static bool gHwpEnable = false;       // -hchwpenable: write IA32_PM_ENABLE[HWP_ENABLE] first
+static uint8_t gHwpEppBefore[64] {}, gHwpEppAfter[64] {};
+static uint32_t gHwpApplied = 0, gHwpFailed = 0, gHwpNotEnabled = 0, gHwpNoHwp = 0, gHwpNoEpp = 0, gHwpBadType = 0;
+static char gHwpRep[200] = "off";
+static void hcHwpApply(void *) {
+	const int n = gCpuNumber();
+	if (n < 0 || n >= 64) return;
+	const uint8_t type = gCoreType[n];
+	if (type != 0x40 && type != 0x20) { __sync_fetch_and_add(&gHwpBadType, 1); return; }   // unclassified CPU: never write
+	uint32_t a, b, c, d;
+	cpuidx(6, 0, a, b, c, d);
+	if (!((a >> 7) & 1)) { __sync_fetch_and_add(&gHwpNoHwp, 1); return; }
+	if (!((a >> 10) & 1)) { __sync_fetch_and_add(&gHwpNoEpp, 1); return; }
+	if (gHwpEnable) wrmsr64(kMsrPmEnable, rdmsr64(kMsrPmEnable) | 1ULL);
+	if (!(rdmsr64(kMsrPmEnable) & 1)) { __sync_fetch_and_add(&gHwpNotEnabled, 1); return; }
+	const uint64_t req = rdmsr64(kMsrHwpRequest);
+	const uint32_t epp = (type == 0x20 ? gHwpEppE : gHwpEppP) & 0xff;
+	gHwpEppBefore[n] = (uint8_t)(req >> 24);
+	const uint64_t want = (req & ~0xff000000ULL) | ((uint64_t)epp << 24);
+	if (want != req) wrmsr64(kMsrHwpRequest, want);
+	const uint32_t got = (uint32_t)((rdmsr64(kMsrHwpRequest) >> 24) & 0xff);   // read back: the only proof it took
+	gHwpEppAfter[n] = (uint8_t)got;
+	if (got == epp) __sync_fetch_and_add(&gHwpApplied, 1);
+	else __sync_fetch_and_add(&gHwpFailed, 1);
 }
 
 // ---- hooks
@@ -413,6 +451,8 @@ static int boostSysctl SYSCTL_HANDLER_ARGS {
 	return e;
 }
 SYSCTL_PROC(_debug, OID_AUTO, hc_boost, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_ANYBODY | CTLFLAG_LOCKED, nullptr, 0, boostSysctl, "I", "");
+static int hwpSysctl SYSCTL_HANDLER_ARGS { return sysctl_handle_string(oidp, gHwpRep, 0, req); }
+SYSCTL_PROC(_debug, OID_AUTO, hc_hwp, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_ANYBODY | CTLFLAG_LOCKED, nullptr, 0, hwpSysctl, "A", "");
 static int selftestSysctl SYSCTL_HANDLER_ARGS {
 	char s[256];
 	int ok = gPMask && gEMask && !(gPMask & gEMask) && kMigOff == kPrefOff + 8 && kSchedPriOff && kProcPrimary;
@@ -739,6 +779,7 @@ static void hcInstall(KernelPatcher &patcher) {
 	sysctl_register_oid(&sysctl__debug_hc_kver);
 	sysctl_register_oid(&sysctl__debug_hc_selftest);
 	sysctl_register_oid(&sysctl__debug_hc_boost);
+	sysctl_register_oid(&sysctl__debug_hc_hwp);
 	uint32_t a, b, c, d;
 	cpuidx(7, 0, a, b, c, d);
 	if (!((d >> 15) & 1)) { gState = 4; hcLog("not a hybrid CPU (CPUID.07H:EDX[15] = 0), nothing to do"); return; }
@@ -758,6 +799,22 @@ static void hcInstall(KernelPatcher &patcher) {
 	}
 	if (!gPMask || !gEMask) { gState = 4; hcLog("CPU types: P 0x%llx E 0x%llx, need both", gPMask, gEMask); return; }
 	hcLog("CPUs: P 0x%llx E 0x%llx", gPMask, gEMask);
+	// HWP/EPP (plan phase 3): opt-in only. The CPU -> type map used here is the same one the
+	// scheduler got from CPUID.1Ah, so an unclassified CPU is skipped instead of guessed.
+	char hw[16] {};
+	if (PE_parse_boot_argn("hchwp", hw, sizeof(hw))) {
+		unsigned pe = 0, ee = 0;
+		if (sscanf(hw, "%u,%u", &pe, &ee) == 2 && pe <= 255 && ee <= 255) { gHwpEppP = pe; gHwpEppE = ee; }
+		else hcLog("hchwp=%s ignored (want P,E with values 0..255)", hw);
+	}
+	if (gHwpEppP != 0xffffffff) {
+		gHwpEnable = checkKernelArgument("-hchwpenable");
+		rdv(hcHwpApply, nullptr);
+		snprintf(gHwpRep, sizeof(gHwpRep), "%s epp P %u E %u: applied %u failed %u not-enabled %u no-hwp %u no-epp %u bad-type %u",
+		         gHwpEnable ? "hwp enabled" : "hint only", gHwpEppP, gHwpEppE,
+		         gHwpApplied, gHwpFailed, gHwpNotEnabled, gHwpNoHwp, gHwpNoEpp, gHwpBadType);
+		hcLog("hwp: %s", gHwpRep);
+	}
 	schedInstall(patcher, fn);
 	perfInstall(patcher);
 	// power auto-mode: boot-arg hcpower=bat,ac (e.g. hcpower=4,2) enables auto-switching by power source

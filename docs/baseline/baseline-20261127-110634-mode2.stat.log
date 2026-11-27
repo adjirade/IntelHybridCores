@@ -1,0 +1,17 @@
+# mode 2, 10 s per scenario, 2026-11-27 11:06:34 +0700
+debug.hc_stat: state 1 strict-ok smt mode 2 P 0xfff E 0xf000 off sig | bg E/P 6719632/31001836 | fg P/E 83181427/15087805 | utility E/P 10935/22191 | strict refused 1912358 moved 2845497 swapped 283707 boost 67416 | smt prim 78780217 sec-free 0 sec-cont 4401210
+## idle
+P   280% E    20% | per CPU: 51 0 48 0 46 0 46 0 43 0 45 0 8 4 4 4
+debug.hc_stat: state 1 strict-ok smt mode 2 P 0xfff E 0xf000 off sig | bg E/P 6721398/31002583 | fg P/E 83384440/15121219 | utility E/P 10935/22191 | strict refused 1912358 moved 2846634 swapped 283707 boost 67416 | smt prim 78977446 sec-free 0 sec-cont 4406994
+## bg4
+P   395% E   327% | per CPU: 63 3 68 2 55 4 66 3 64 3 61 3 79 81 82 85
+debug.hc_stat: state 1 strict-ok smt mode 2 P 0xfff E 0xf000 off sig | bg E/P 6732696/31038166 | fg P/E 83610630/15165958 | utility E/P 10935/22191 | strict refused 1912358 moved 2862374 swapped 283707 boost 67416 | smt prim 79199065 sec-free 0 sec-cont 4411565
+## bg8
+P   713% E   372% | per CPU: 90 20 91 24 93 22 90 28 90 34 89 41 92 92 94 94
+debug.hc_stat: state 1 strict-ok smt mode 2 P 0xfff E 0xf000 off sig | bg E/P 6768450/31222210 | fg P/E 83839899/15213931 | utility E/P 10935/22191 | strict refused 1912358 moved 2897208 swapped 283707 boost 67416 | smt prim 79421883 sec-free 0 sec-cont 4418016
+## fg4_bg8
+P   972% E   388% | per CPU: 96 70 97 60 97 57 96 78 96 72 96 59 97 97 97 97
+debug.hc_stat: state 1 strict-ok smt mode 2 P 0xfff E 0xf000 off sig | bg E/P 7146180/32222189 | fg P/E 84284271/15402358 | utility E/P 10935/22191 | strict refused 1912358 moved 3129070 swapped 283707 boost 67416 | smt prim 79850243 sec-free 0 sec-cont 4434028
+## fg1
+P   282% E    57% | per CPU: 42 0 42 0 46 0 66 0 40 0 44 0 25 15 10 7
+debug.hc_stat: state 1 strict-ok smt mode 2 P 0xfff E 0xf000 off sig | bg E/P 7147861/32223395 | fg P/E 84510393/15439626 | utility E/P 10935/22191 | strict refused 1912358 moved 3130283 swapped 283707 boost 67416 | smt prim 80067631 sec-free 0 sec-cont 4442762

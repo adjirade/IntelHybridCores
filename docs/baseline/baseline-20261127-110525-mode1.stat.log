@@ -1,0 +1,17 @@
+# mode 1, 10 s per scenario, 2026-11-27 11:05:25 +0700
+debug.hc_stat: state 1 strict-ok smt mode 1 P 0xfff E 0xf000 off sig | bg E/P 6377260/29763934 | fg P/E 83180065/15087562 | utility E/P 10935/22191 | strict refused 1912358 moved 2845495 swapped 283707 boost 67416 | smt prim 78778872 sec-free 0 sec-cont 4401193
+## idle
+P   323% E   118% | per CPU: 67 1 52 1 49 1 52 1 49 0 51 1 36 32 28 23
+debug.hc_stat: state 1 strict-ok smt mode 1 P 0xfff E 0xf000 off sig | bg E/P 6383203/29767393 | fg P/E 83180065/15087562 | utility E/P 10935/22191 | strict refused 1912358 moved 2845495 swapped 283707 boost 67416 | smt prim 78778872 sec-free 0 sec-cont 4401193
+## bg4
+P   453% E   313% | per CPU: 76 5 71 4 77 5 68 5 68 5 61 7 74 77 80 82
+debug.hc_stat: state 1 strict-ok smt mode 1 P 0xfff E 0xf000 off sig | bg E/P 6396708/29820516 | fg P/E 83180065/15087562 | utility E/P 10935/22191 | strict refused 1912358 moved 2845495 swapped 283707 boost 67416 | smt prim 78778872 sec-free 0 sec-cont 4401193
+## bg8
+P   739% E   369% | per CPU: 93 23 89 31 91 31 91 33 89 38 92 39 91 92 93 94
+debug.hc_stat: state 1 strict-ok smt mode 1 P 0xfff E 0xf000 off sig | bg E/P 6432723/30005686 | fg P/E 83180065/15087562 | utility E/P 10935/22191 | strict refused 1912358 moved 2845495 swapped 283707 boost 67416 | smt prim 78778872 sec-free 0 sec-cont 4401193
+## fg4_bg8
+P   964% E   384% | per CPU: 94 73 94 69 94 74 97 51 94 69 95 59 96 96 96 96
+debug.hc_stat: state 1 strict-ok smt mode 1 P 0xfff E 0xf000 off sig | bg E/P 6711600/30963584 | fg P/E 83180065/15087562 | utility E/P 10935/22191 | strict refused 1912358 moved 2845495 swapped 283707 boost 67416 | smt prim 78778872 sec-free 0 sec-cont 4401193
+## fg1
+P   329% E   118% | per CPU: 50 1 68 0 57 0 61 1 53 0 37 1 34 32 28 24
+debug.hc_stat: state 1 strict-ok smt mode 1 P 0xfff E 0xf000 off sig | bg E/P 6713482/30965575 | fg P/E 83180065/15087562 | utility E/P 10935/22191 | strict refused 1912358 moved 2845495 swapped 283707 boost 67416 | smt prim 78778872 sec-free 0 sec-cont 4401193
