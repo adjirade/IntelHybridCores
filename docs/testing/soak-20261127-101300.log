@@ -1,0 +1,11 @@
+# soak 3 min, sample 30s, load: 8 background + 8 foreground + read IO
+# boot id: 50E434A4-69AA-4B8B-9ED2-8C71208F4B81
+debug.hc_stat: state 1 strict-ok smt mode 4 P 0xfff E 0xf000 off sig | bg E/P 3888849/23650904 | fg P/E 34669367/7922757 | utility E/P 9/11 | strict refused 460 moved 1694757 swapped 63 boost 0 | smt prim 32336700 sec-free 0 sec-cont 2332667
+2026-11-27T03:13:30Z state 1 strict-ok smt mode 4 P 0xfff E 0xf000 off sig | bg E/P 3935112/23659040 | fg P/E 35260995/8008061 | utility E/P 311/3303 | strict refused 316543 moved 1696254 swapped 44792 boost 14897 | smt prim 32784105 sec-free 0 sec-cont 2476890
+2026-11-27T03:14:00Z state 1 strict-ok smt mode 4 P 0xfff E 0xf000 off sig | bg E/P 3978204/23665619 | fg P/E 35756234/8078069 | utility E/P 591/6069 | strict refused 595711 moved 1697429 swapped 86681 boost 26630 | smt prim 33162421 sec-free 0 sec-cont 2593813
+2026-11-27T03:14:30Z state 1 strict-ok smt mode 4 P 0xfff E 0xf000 off sig | bg E/P 4017373/23667842 | fg P/E 36238766/8143231 | utility E/P 790/8377 | strict refused 867240 moved 1698621 swapped 125141 boost 29650 | smt prim 33529197 sec-free 0 sec-cont 2709569
+2026-11-27T03:15:00Z state 1 strict-ok smt mode 4 P 0xfff E 0xf000 off sig | bg E/P 4061809/23673378 | fg P/E 36816677/8230376 | utility E/P 1004/10895 | strict refused 1173565 moved 1699887 swapped 168477 boost 39283 | smt prim 33966457 sec-free 0 sec-cont 2850220
+2026-11-27T03:15:30Z state 1 strict-ok smt mode 4 P 0xfff E 0xf000 off sig | bg E/P 4105093/23682421 | fg P/E 37319195/8300610 | utility E/P 1268/13266 | strict refused 1458013 moved 1701054 swapped 210478 boost 56435 | smt prim 34350567 sec-free 0 sec-cont 2968628
+2026-11-27T03:16:00Z state 1 strict-ok smt mode 4 P 0xfff E 0xf000 off sig | bg E/P 4146487/23688665 | fg P/E 37820885/8368969 | utility E/P 1604/15522 | strict refused 1741465 moved 1702202 swapped 250854 boost 67416 | smt prim 34734496 sec-free 0 sec-cont 3086389
+# finished after 6 samples
+debug.hc_stat: state 1 strict-ok smt mode 4 P 0xfff E 0xf000 off sig | bg E/P 4146587/23688666 | fg P/E 37822418/8369152 | utility E/P 1605/15611 | strict refused 1742265 moved 1702205 swapped 250951 boost 67416 | smt prim 34735463 sec-free 0 sec-cont 3086955

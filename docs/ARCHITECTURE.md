@@ -365,10 +365,11 @@ counted: counting it saturated the window instantly and left mode 4 permanently 
 `boost` in `debug.hc_stat` counts the decisions taken while relaxed; `debug.hc_boost` changes the
 threshold at runtime (0–4096; larger values are rejected, while the boot argument clamps). Under the
 14-process load in `docs/testing/guard-tuning-20261126.md` a 3-minute mode 4 soak relaxed 93.6 % of
-strict decisions at 512 and 0 % with the guard off, both holding `state 1`: at 512 the guard is an
-off switch rather than a valve. The boot argument on this install is therefore `hcboost=2048`: 512 is
-not usable, and 2048 against the 4096 maximum was inside the sample noise, so the lower value that
-still leaves normal loads fully strict was kept, with the guard left for a genuine contention storm.
+strict decisions at 512, 3.2 % at 2048 and 0 % with the guard off, all holding `state 1`: at 512 the
+guard is an off switch rather than a valve. The boot argument on this install is therefore
+`hcboost=2048`, the measured value that leaves normal loads fully strict and still gives mode 4 a way
+out of a genuine contention storm. The mode-2 soak in the same file leaves `refused` and `boost` at
+zero, which is the intended scoping: the guard only counts the strict mode-4 paths.
 
 Sleep/wake (plan 1.5b) has no kernel hook by design: the battery poll is a self-rescheduling
 `thread_call` and the masks are static, so what can regress is the observable state. `tools/wake-check.sh

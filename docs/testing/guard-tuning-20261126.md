@@ -1,6 +1,8 @@
 # Starvation guard (1.5) measurement — kext 0.5.1
 
-Hardware: i7-13620H, 6P+4E, Darwin 25.6.0. Boot: `ctrsmt=off`, `-hcresolve`, `hcboost=512`.
+Hardware: i7-13620H, 6P+4E, Darwin 25.6.0. Boot: `ctrsmt=off`, `-hcresolve`, boot argument
+`hcboost=512`. The 2048 and 4096 runs set `debug.hc_boost` at runtime on that same boot; the boot
+argument on the EFI partition has since been changed to `hcboost=2048` for the next boot.
 Kext verified before the run: `debug.hc_kver` = `kext 0.5.1 ... offsets signature pref 0x8a0
 mig 0x8a8 pri 0x434 prim 0x618 state 1`, `debug.hc_selftest` = `ok state 1 off sig`.
 
@@ -46,10 +48,18 @@ Same load through `tools/soak.sh 3 30` (8 background + 8 foreground + read IO), 
 | hcboost | run | refused Δ | swapped Δ | boost Δ | relaxed share |
 |---|---|---|---|---|---|
 | 512 | `soak-20261126-100852` | 912999 | 429814 | 19668464 | **93.6 %** |
+| 2048 | `soak-20261127-101300` | 1424922 | 206062 | 52519 | **3.2 %** |
 | 0 (off) | `soak-20261126-101522` | 1704918 | 386737 | 0 | 0 % |
 
-The two 20 s rows above (2048: 6.2 %, 4096: 15.3 %) disagree with each other and with the 19.6 %
-of the 30 s run, so short samples only bound the behaviour; the 3-minute rows are the reliable ones.
+The 2048 row is the shipped value, re-run with the same load script with `debug.hc_boost` set to
+2048 at runtime; its window is 2.5 min (six 30 s deltas, first sample to last) rather than 3. It settles what the short runs left open: at 2048 the guard fires on 3.2 % of strict
+decisions, not on the 19.6 % of the 30 s run. The short rows (2048: 19.6 % and 6.2 %, 4096: 15.3 %)
+disagree with each other and with the soak, so they only bound the behaviour; the 3-minute rows are
+the reliable ones, and the spread among them is why the threshold was not chosen from a 20 s sample.
+
+The same script run in mode 2 (`soak-20261127-100936`) leaves `refused` and `boost` at 0 for the
+whole window, which is the expected scoping: the guard counts only the strict mode-4 paths, so mode 2
+never consults it.
 
 What that means for the shipped configuration: at `hcboost=512` the guard stands down for most of
 any sustained load (93.6 % of strict decisions), so mode 4 behaves like mode 3 exactly when it
@@ -57,10 +67,11 @@ matters and the guard is not a safety valve any more but an off switch. With the
 strictness held for 3 minutes under saturating load: `refused` grew smoothly (~570 000 per sample),
 `boost` stayed frozen and `state` stayed 1, so the strict paths do not need the valve to survive.
 
-The boot argument therefore moved from `hcboost=512` to `hcboost=2048`. 512 is not a usable value,
-while 2048 and the 4096 maximum sit inside each other's sample noise (6.2 % and 15.3 % on 20 s runs)
-and both leave normal loads fully strict, so the lower of the two was kept: a valve that opens only
-under a genuine contention storm, without needing a re-run of the tuning to be trusted. Note the
+The boot argument therefore moved from `hcboost=512` to `hcboost=2048`. 512 is not a usable value:
+it stands the strict paths down for 93.6 % of a sustained load. 2048 is measured at 3.2 % over 2.5
+minutes of the same load, so it is a valve that opens only under a genuine contention storm while
+normal loads stay fully strict; 4096 was not adopted because the maximum threshold is the least
+forgiving setting and the 2048 measurement already showed the guard was not an off switch. Note the
 asymmetry: the boot argument clamps values above 4096, while `sysctl debug.hc_boost` rejects them
 with `Invalid argument`.
 
