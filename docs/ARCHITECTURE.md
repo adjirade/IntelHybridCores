@@ -374,7 +374,10 @@ zero, which is the intended scoping: the guard only counts the strict mode-4 pat
 Sleep/wake (plan 1.5b) has no kernel hook by design: the battery poll is a self-rescheduling
 `thread_call` and the masks are static, so what can regress is the observable state. `tools/wake-check.sh
 before` writes a snapshot and `... after` compares it once the machine has been woken, failing on a
-reboot, a state other than 1, a non-monotonic `moved`, or a failing self-test.
+reboot, a state other than 1, a non-monotonic `moved`, or a failing self-test. Verified on
+2026-11-27 (25G342, `state 1`, mode 2): across a sleep/wake cycle the boot id was unchanged,
+`debug.hc_selftest` still reported `ok state 1 off sig`, and `moved` went 1728012 -> 1774682, so the
+hook state and the masks survive sleep.
 
 Boot-loop detection (plan 1.3) is userspace on purpose: the kext never writes NVRAM, because a
 mistake there costs a boot rather than a log line. `tools/boot-log.sh` appends one CSV line per boot
