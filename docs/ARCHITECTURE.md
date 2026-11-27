@@ -379,8 +379,11 @@ reboot, a state other than 1, a non-monotonic `moved`, or a failing self-test.
 Boot-loop detection (plan 1.3) is userspace on purpose: the kext never writes NVRAM, because a
 mistake there costs a boot rather than a log line. `tools/boot-log.sh` appends one CSV line per boot
 (timestamp, `kern.boottime`, uptime, `debug.hc_kver`) to `/var/log/intelhybridcores-boots.log` and
-warns once when the previous boot lasted less than `HC_MIN_UPTIME` (default 180 s). It refuses to
-record an implausible uptime, which also catches a mis-parsed `kern.boottime`.
+warns once when the previous boot lasted less than `HC_MIN_UPTIME` (default 180 s). A boot's
+lifetime is the gap between consecutive boot epochs, not the uptime column: that column only says how
+long the machine had been up when the daemon wrote the line, which is around 20 s on every boot, so
+treating it as the lifetime flagged every healthy boot as a loop. It refuses to record an implausible
+uptime, which also catches a mis-parsed `kern.boottime`.
 
 Same increment, smaller items (plan 1.2/1.4/1.7/1.8): `debug.hc_kver`; `-hcforce`; atomic counter
 increments; null guards at the top of the three hooks; `tools/soak.sh` (mixed load, periodic
