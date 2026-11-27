@@ -1007,7 +1007,9 @@ static void hcInstall(KernelPatcher &patcher) {
 			gPwrTc = thread_call_allocate(pwrTick, nullptr);
 			gPwrNotifier = IOService::addMatchingNotification(
 				gIOPublishNotification, dict, pwrSourcePublished, nullptr);
-			if (gPwrTc) thread_call_enter(gPwrTc);   // the tick also drives the thermal step
+			/* The tick drives the battery poll and the thermal step. Without a battery service it is only
+			 * started when the thermal step was asked for, so a default install runs no timer it does not need. */
+			if (gPwrTc && gThermalHot) thread_call_enter(gPwrTc);
 			dict->release();
 		}
 	}
