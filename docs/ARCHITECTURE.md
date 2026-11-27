@@ -385,6 +385,32 @@ counters (applied, failed, not-enabled, no-hwp, no-epp, bad-type). Off by defaul
 MSR is read or written at all. Not yet observed on hardware — the first boot with the argument and its
 `debug.hc_hwp` line are the test, and dropping the argument restores the previous behaviour.
 
+Power profiles (plan phase 6): `hcprofile=N` (0 normal, 1 boost, 2 safeguard) and `debug.hc_profile`
+at runtime apply one tuple per core type — `IA32_HWP_REQUEST` min/max/EPP, `MSR_PKG_POWER_LIMIT`
+PL1/PL2 and the Energy Efficient Turbo bit in `MSR_POWER_CTL` — while `hcthermal=hot,cool` adds the
+hysteresis step on the existing 5 s battery tick (boost drops to safeguard at `hot`, returns only below
+`cool`). Three deliberate deviations from the plan it implements: (a) the HWP part keeps the gates above,
+so where firmware left HWP disabled only PL1/PL2 and EE-turbo are written and `debug.hc_profrep` says
+so; (b) every HWP max is clamped to that CPU's `IA32_HWP_CAPABILITIES.Highest` before the write, since
+a level above the part's range is undefined rather than harmless; (c) the package limits are skipped
+when `MSR_PKG_POWER_LIMIT[63]` is set, which is how firmware locks them, because writing a locked limit
+is silently ignored. Telemetry (`debug.hc_telemetry`) reads `IA32_THERM_STATUS` / `IA32_TEMP_TARGET`
+and derives per-core MHz from `APERF`/`MPERF` against the base clock (2400 MHz P, 1800 MHz E here):
+read-only, on demand, no timer of its own. Switching at runtime is a sysctl rather than an
+`IORegistryEntry::setProperties` channel — this is a Lilu patcher, not an IOService, and the sysctl is
+the path every other setting already uses (`tools/hc-boostctl.sh` and the SwiftBar example sit on top).
+Not yet observed on hardware: none of this has run on a boot with the arguments, so
+`debug.hc_profrep` and `debug.hc_telemetry` are what to read first, and dropping `hcprofile=` restores
+plain scheduling.
+
+Not implemented on purpose: Intel Thread Director. `CPUID.06H:EAX[23]` and the `IA32_HW_FEEDBACK_*`
+MSRs exist on this chip, but consuming them needs a feedback interrupt and a thread-to-class map that
+only Windows' scheduler reads; macOS has no consumer, and the two QoS classes the kernel understands
+are already what the masks carry. A "favourite core" order within a type is not expressible either:
+`choose_processor_smt` consumes two bitmasks, so every P core in the preferred mask is equal, and the
+SMT-aware mask is the only ordering the hook can express. The four E cores share one L2 cluster here
+(`hw.perflevel1.logicalcpu` = 4), so there is no inter-cluster placement decision to make.
+
 Sleep/wake (plan 1.5b) has no kernel hook by design: the battery poll is a self-rescheduling
 `thread_call` and the masks are static, so what can regress is the observable state. `tools/wake-check.sh
 before` writes a snapshot and `... after` compares it once the machine has been woken, failing on a

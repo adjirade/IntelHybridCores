@@ -68,7 +68,7 @@ Real-time threads (audio, video) are never touched. A background thread promoted
 
 The default is 2 because of About This Mac (see Pitfalls).
 
-Other boot-args: `-hcoff` (all off), `-hcschedoff` (no scheduler hooks), `-hcperfoff` (no `hw.perflevel`, totals or labels), `-hcresolve` (resolve the scheduler offsets from signatures even when the built-in table already matches), `-hcforce` (keep the table offsets even when the signature check fails), and `hchwp=P,E` (0–255, off by default) for the HWP energy-performance preference, with `-hchwpenable` to turn HWP on when the firmware left it off.
+Other boot-args: `-hcoff` (all off), `-hcschedoff` (no scheduler hooks), `-hcperfoff` (no `hw.perflevel`, totals or labels), `-hcresolve` (resolve the scheduler offsets from signatures even when the built-in table already matches), `-hcforce` (keep the table offsets even when the signature check fails), `hchwp=P,E` (0–255, off by default) for the HWP energy-performance preference with `-hchwpenable` to turn HWP on when the firmware left it off, `hcprofile=N` (0 normal, 1 boost, 2 safeguard; sysctl `debug.hc_profile`) for the power profiles, and `hcthermal=hot,cool` (e.g. `hcthermal=90,80`) for the thermal hysteresis.
 
 ## Install
 
@@ -84,7 +84,7 @@ sysctl debug.hc_stat debug.hc_log hw.nperflevels hw.perflevel1.name hw.physicalc
 
 `debug.hc_kver` reports the loaded version and whether each scheduler offset came from the built-in table or from the signature scan; `debug.hc_selftest` re-checks every installed offset against the kernel bytes (`ok … off sig` means the signature resolution and the table agree). `debug.hc_boost` sets the mode 4 guard threshold at runtime and can also be stored in `/Library/Application Support/IntelHybridCores/settings.plist` (see `tools/install-persist.sh`) to survive a reboot.
 
-Reference binary 0.6.0 (tested on macOS 26.7.3 / 25G342): [`dist/`](dist). Version 0.1.0 (without HyperThreading, totals or `hcpower`) is in the git history. To build: `DEPS=/folder/with/MacKernelSDK+Lilu.kext bash build.sh`.
+Reference binary 0.7.0 (tested on macOS 26.7.3 / 25G342): [`dist/`](dist). Version 0.1.0 (without HyperThreading, totals or `hcpower`) is in the git history. To build: `DEPS=/folder/with/MacKernelSDK+Lilu.kext bash build.sh`.
 
 ## How it works (and how to port it to another version)
 
@@ -107,7 +107,17 @@ Mode 4 needs two more hooks, because an idle P-core pulls from the shared `dualq
 - **`sched_dualq_thread_avoid_processor`** (+`0xf0`): a background thread already running on a P-core is moved off. The kernel requeues it with `SCHED_REBALANCE`.
 
 ### 2b. HyperThreading
-The kernel builds its topology from the CPUID "per package" fields (leaves 1 and 4). On hybrid chips they hold the maximum addressable ids (`machdep.cpu.logical_per_package` = `cores_per_package` = 128), so the kernel concludes 1 thread per core: every HT thread becomes its own core, primary of itself (`processor_primary`), and `choose_processor_smt` does not know which CPUs are siblings. **Why half the P-core graphs look idle.** Those flat graphs are the second thread of each P core. Activity Monitor shows one graph per logical CPU, ordered by `logical-cpu-id`, so the twelve P-core graphs alternate primary, secondary, primary…, and a secondary is only used once every primary is busy. Measured on the i7-13620H with eight foreground threads: secondaries at 27–36 % in mode 2 against 30–47 % with the kext off, so nothing is masked out — it is the intended placement, and background work sits on the E cores meanwhile.
+The kernel builds its topology from the CPUID "per package" fields (leaves 1 and 4). On hybrid chips they hold the maximum addressable ids (`machdep.cpu.logical_per_package` = `cores_per_package` = 128), so the kernel concludes 1 thread per core: every HT thread becomes its own core, primary of itself (`processor_primary`), and `choose_processor_smt` does not know which CPUs are siblings. **Why half the P-core graphs look idle.** Those flat graphs are the second thread of each P core. Activity Monitor shows one graph per logical CPU, ordered by `logical-cpu-id`, so the twelve P-core graphs alternate primary, secondary, primary…, and a secondary is only used once every primary is busy. Measured here with `tools/cpuuse` (5 s samples, foreground loops), kext in mode 2 against the plugin off:
+
+| foreground threads | mode 2 P / E | plugin off P / E | load on the six P secondaries |
+|---|---|---|---|
+| 1 | 298 % / 68 % | 312 % / 114 % | 0 % each |
+| 6 | 474 % / 360 % | 768 % / 345 % | 2–7 % |
+| 8 | 687 % / 351 % | 867 % / 366 % | 11–33 % (35–62 % off) |
+| 12 | 971 % / 390 % | 1103 % / 391 % | 34–87 % |
+| 16 | 1137 % / 387 % | 1147 % / 394 % | 84–99 % |
+
+A single thread runs on one CPU, and macOS picks the lowest-numbered idle CPU, which is a P primary, so the six secondaries read 0 % at one thread both with and without the plugin. They start working as soon as there are more runnable threads than primaries (8 threads: 11–33 %), and at twelve threads every P thread is at 34–87 %. The alternating idle graphs at light load are therefore HyperThreading, not a blocked core — and under load the plugin keeps secondaries *less* busy than the kernel does (11–33 % against 35–62 %), which is the ITMT-style placement it exists for; background work sits on the E cores meanwhile.
 
 That topology is built before any kext loads and is left alone. IntelHybridCores groups the P-cores by the CPUID `0xB` core id (the lowest CPU number of each physical core is the primary) and, for foreground work, removes from the preferred mask and adds to the migration mask every secondary whose sibling is dispatching or running (`processor->state` ≥ 5).
 
@@ -122,7 +132,18 @@ Activity Monitor reads the IODeviceTree `cpus` service and, on each child, `clus
 
 It is off unless asked for, and it writes only where HWP already runs. `CPUID.06H:EAX[7]` says whether the HWP MSRs exist, `[10]` whether the EPP field does, and `IA32_PM_ENABLE[0]` (0x770) whether they are legal: that bit is R/W1-Once, is 0 at power-on, and macOS never sets it, so a write to 0x774 before it is set raises #GP. The plugin therefore checks all three on each CPU and does nothing when HWP is disabled; `-hchwpenable` sets the bit itself, which hands the frequency decision to the hardware and cannot be undone before the next reset. Only bits 31:24 of `IA32_HWP_REQUEST` are written (min/max/desired and the activity window keep the platform's values), each write is read back and counted, and a CPU whose type the probe did not classify is skipped rather than guessed.
 
-### 6. Battery ↔ AC
+### 6. Power profiles (opt-in)
+`hcprofile=N` applies one tuple per core type: HWP min/max/EPP, the package limits PL1/PL2 in `MSR_PKG_POWER_LIMIT`, and the Energy Efficient Turbo bit in `MSR_POWER_CTL`.
+
+| profile | P min/max | P EPP | E min/max | E EPP | PL1/PL2 | EE turbo |
+|---|---|---|---|---|---|---|
+| normal | 0x08 / 0x2D (4.5 GHz) | 0x80 | 0x08 / 0x24 | 0x90 | 45/65 W | on |
+| boost | 0x18 / 0x2F (4.7 GHz) | 0x00 | 0x10 / 0x24 | 0x20 | 70/95 W | off |
+| safeguard | 0x08 / 0x2A (4.2 GHz) | 0x20 | 0x08 / 0x1C | 0x40 | 55/75 W | on |
+
+`hcthermal=90,80` adds hysteresis on the existing 5 s power tick: boost drops to safeguard at 90 °C and returns only below 80 °C. The HWP part keeps the gates from section 5, so where firmware left HWP off only PL1/PL2 and EE-turbo are written and `debug.hc_profrep` says so; each HWP max is clamped to the CPU's `IA32_HWP_CAPABILITIES.Highest`, and the package limits are skipped when firmware locked the MSR (bit 63) instead of pretending to write it. `debug.hc_telemetry` reports package temperature (`IA32_THERM_STATUS`), the peak MHz per core type (from `APERF`/`MPERF`) and the active profile; `tools/hc-boostctl.sh` switches profiles without a reboot and `tools/cpu-boost.1s.sh` is a SwiftBar plugin that shows the same line in the menu bar.
+
+### 7. Battery ↔ AC
 The battery service (`IOPMPowerSource`, e.g. `AppleSmartBattery`) is published once at boot: the publish notification does **not** fire again on plug/unplug. IntelHybridCores keeps the service and reads `ExternalConnected` every 5 s (`thread_call`).
 
 ### Pitfalls (each one cost a panic or a failed test)

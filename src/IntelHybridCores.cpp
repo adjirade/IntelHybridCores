@@ -35,6 +35,9 @@
 //  hchwp=P,E (0..255): set the HWP energy-performance preference per core type (P, E). Off by default; the
 //  hint is written only where HWP is already enabled, and -hchwpenable enables HWP itself (R/W1-Once, so it
 //  stays until the next reset). debug.hc_hwp reports what each CPU accepted.
+//  hcprofile=N (0 normal, 1 boost, 2 safeguard) applies HWP min/max/EPP, PL1/PL2 and EE-turbo as one
+//  profile; hcthermal=hot,cool adds the thermal hysteresis. debug.hc_profile switches at runtime,
+//  debug.hc_profrep and debug.hc_telemetry report what was applied and what the package is doing.
 //  hcpower=bat,ac (e.g. hcpower=4,2): auto-switch mode by power source (battery→4, AC→2).
 //  sysctl: debug.hc_mode, debug.hc_stat, debug.hc_perf (0 off, 1 all, 2 not machdep.cpu totals, 3 not hw.physicalcpu; boot-arg hcperf=N), debug.hc_smt (1/0),
 //  debug.hc_power ("bat,ac" to enable, "0" to disable), debug.hc_log.
@@ -492,8 +495,10 @@ static void pwrCheck() {
 	gMode = m;
 	hcLog("power %s -> mode %d", ac ? "AC" : "battery", gMode);
 }
+static void hcThermalStep();
 static void pwrTick(thread_call_param_t, thread_call_param_t) {
 	pwrCheck();
+	hcThermalStep();
 	uint64_t dl; clock_interval_to_deadline(5, kSecondScale, &dl); thread_call_enter_delayed(gPwrTc, dl);
 }
 // power auto-mode: "bat,ac" e.g. "4,2" or "0" to disable
@@ -515,6 +520,155 @@ static int powerSysctl SYSCTL_HANDLER_ARGS {
 	return e;
 }
 SYSCTL_PROC(_debug, OID_AUTO, hc_power, CTLTYPE_STRING | CTLFLAG_RW | CTLFLAG_ANYBODY | CTLFLAG_LOCKED, nullptr, 0, powerSysctl, "A", "");
+
+// ---- 6. Power profiles (opt-in: hcprofile=N, debug.hc_profile at runtime). One profile writes three
+// things: IA32_HWP_REQUEST min/max/EPP per core type, IA32_PKG_POWER_LIMIT PL1/PL2, and the Energy
+// Efficient Turbo bit in MSR_POWER_CTL. Every write keeps the gates from the EPP code above (HWP must
+// already be enabled, or the MSR faults) and adds two more: the HWP max is clamped to
+// IA32_HWP_CAPABILITIES.Highest read on that CPU, and the package limits are skipped when firmware
+// locked the MSR (bit 63), because a write there is silently ignored rather than applied.
+// hcthermal=hot,cool adds the hysteresis step: boost drops to safeguard at hot degrees and returns
+// only below cool. Nothing here runs unless an argument or the sysctl asks for it.
+enum { kProfNormal, kProfBoost, kProfSafeguard, kProfMax };
+struct HcProfile { uint8_t pMin, pMax, pEpp, eMin, eMax, eEpp; uint16_t pl1, pl2; bool eeTurbo; };
+// Values are HWP performance levels, not MHz: 0x08 = 800 MHz, 0x2D = 4.5 GHz, 0x2F = 4.7 GHz on this
+// chip. A level above the CPU's Highest is clamped before the write.
+static const HcProfile kHcProfiles[kProfMax] = {
+	{0x08, 0x2d, 0x80, 0x08, 0x24, 0x90, 45, 65, true},    // normal
+	{0x18, 0x2f, 0x00, 0x10, 0x24, 0x20, 70, 95, false},   // boost
+	{0x08, 0x2a, 0x20, 0x08, 0x1c, 0x40, 55, 75, true},    // safeguard
+};
+static constexpr uint32_t kMsrHwpCaps = 0x771, kMsrPkgPowerUnit = 0x606, kMsrPkgPowerLimit = 0x610, kMsrPowerCtl = 0x1fc;
+static constexpr uint32_t kMsrAperf = 0xe8, kMsrMperf = 0xe7, kMsrThermStatus = 0x19c, kMsrTempTarget = 0x1a2;
+static void (*gRdv)(void (*)(void *), void *) = nullptr;
+static volatile int gProfile = kProfNormal;
+static bool gProfileOn = false;
+static int gThermalHot = 0, gThermalCool = 0;
+static uint32_t gThermalTrips = 0;
+static uint32_t gProfApplied = 0, gProfSkipped = 0, gProfClamped = 0;
+static bool gPlOk = false;
+static char gPlRep[40] = "off";
+static char gProfRep[180] = "off";
+static uint32_t gMHz[64] {};
+static uint64_t gPrevMperf[64] {}, gPrevAperf[64] {};
+static char gTele[200] = "no sample yet";
+
+static void hcProfApply(void *) {
+	const int n = gCpuNumber();
+	if (n < 0 || n >= 64) return;
+	const uint8_t type = gCoreType[n];
+	if (type != 0x40 && type != 0x20) { __sync_fetch_and_add(&gProfSkipped, 1); return; }
+	uint32_t a, b, c, d;
+	cpuidx(6, 0, a, b, c, d);
+	if (!((a >> 7) & 1)) { __sync_fetch_and_add(&gProfSkipped, 1); return; }
+	if (!(rdmsr64(kMsrPmEnable) & 1)) { __sync_fetch_and_add(&gProfSkipped, 1); return; }   // HWP off: 0x774 would #GP
+	const HcProfile &pf = kHcProfiles[gProfile];
+	uint8_t mn = (type == 0x20 ? pf.eMin : pf.pMin);
+	uint8_t mx = (type == 0x20 ? pf.eMax : pf.pMax);
+	const uint8_t epp = (type == 0x20 ? pf.eEpp : pf.pEpp);
+	const uint8_t highest = (uint8_t)(rdmsr64(kMsrHwpCaps) & 0xff);
+	if (highest && mx > highest) { mx = highest; __sync_fetch_and_add(&gProfClamped, 1); }
+	if (mn > mx) mn = mx;
+	const uint64_t req = rdmsr64(kMsrHwpRequest);
+	const uint64_t want = (req & ~0xffffffULL) | (uint64_t)mn | ((uint64_t)mx << 8) | ((uint64_t)epp << 24);
+	if (want != req) wrmsr64(kMsrHwpRequest, want);
+	if ((uint32_t)((rdmsr64(kMsrHwpRequest) >> 8) & 0xff) == mx) __sync_fetch_and_add(&gProfApplied, 1);
+	else __sync_fetch_and_add(&gProfSkipped, 1);
+}
+static void hcSetEeTurbo(bool on) {
+	uint64_t v = rdmsr64(kMsrPowerCtl);
+	if (on) v |= 1ULL << 19; else v &= ~(1ULL << 19);
+	wrmsr64(kMsrPowerCtl, v);
+}
+static void hcSetPowerLimits(uint16_t pl1, uint16_t pl2) {
+	const uint32_t mult = 1u << (uint32_t)(rdmsr64(kMsrPkgPowerUnit) & 0x0f);   // 1/2^shift W per unit
+	uint64_t m = rdmsr64(kMsrPkgPowerLimit);
+	if (m & (1ULL << 63)) { gPlOk = false; snprintf(gPlRep, sizeof(gPlRep), "%u/%u locked", pl1, pl2); return; }
+	m &= ~(0x7fffULL | (0x7fffULL << 32));            // power limits only: the time windows stay
+	m |= ((uint64_t)pl1 * mult & 0x7fffULL) | (1ULL << 15);
+	m |= (((uint64_t)pl2 * mult & 0x7fffULL) << 32) | (1ULL << 47);
+	wrmsr64(kMsrPkgPowerLimit, m);
+	gPlOk = true;
+	snprintf(gPlRep, sizeof(gPlRep), "%u/%u W", pl1, pl2);
+}
+static void hcApplyProfile() {
+	const HcProfile &pf = kHcProfiles[gProfile];
+	gProfApplied = gProfSkipped = gProfClamped = 0;
+	if (gRdv) gRdv(hcProfApply, nullptr);
+	hcSetPowerLimits(pf.pl1, pf.pl2);
+	hcSetEeTurbo(pf.eeTurbo);
+	snprintf(gProfRep, sizeof(gProfRep), "%s: hwp applied %u skipped %u clamped %u | pl %s | ee-turbo %s",
+	         gProfile == kProfBoost ? "boost" : gProfile == kProfSafeguard ? "safeguard" : "normal",
+	         gProfApplied, gProfSkipped, gProfClamped, gPlRep, pf.eeTurbo ? "on" : "off");
+	hcLog("profile: %s", gProfRep);
+}
+static int hcTempC() {
+	uint32_t a, b, c, d;
+	cpuidx(6, 0, a, b, c, d);
+	if (!(a & 1)) return -1;                       // CPUID.06H:EAX[0], digital temperature sensor
+	const uint32_t tj = (uint32_t)((rdmsr64(kMsrTempTarget) >> 16) & 0xff);
+	const uint32_t ro = (uint32_t)((rdmsr64(kMsrThermStatus) >> 16) & 0x7f);
+	if (!ro) return -1;
+	return (int)((tj ? tj : 100) - ro);
+}
+static void hcThermalStep() {
+	if (!gThermalHot) return;
+	const int t = hcTempC();
+	if (t < 0) return;
+	if (gProfile == kProfBoost && t >= gThermalHot) {
+		gProfile = kProfSafeguard;
+		__sync_fetch_and_add(&gThermalTrips, 1);
+		hcLog("thermal: %d C >= %d C, safeguard", t, gThermalHot);
+		if (gProfileOn) hcApplyProfile();
+	} else if (gProfile == kProfSafeguard && t < gThermalCool) {
+		gProfile = kProfBoost;
+		hcLog("thermal: %d C < %d C, back to boost", t, gThermalCool);
+		if (gProfileOn) hcApplyProfile();
+	}
+}
+static void hcSampleCpu(void *) {
+	const int n = gCpuNumber();
+	if (n < 0 || n >= 64) return;
+	uint32_t a, b, c, d;
+	cpuidx(6, 0, a, b, c, d);
+	if (!(c & 1)) return;                          // CPUID.06H:ECX[0], APERF/MPERF
+	const uint64_t mp = rdmsr64(kMsrMperf), ap = rdmsr64(kMsrAperf);
+	const uint64_t pmp = gPrevMperf[n], pap = gPrevAperf[n];
+	gPrevMperf[n] = mp; gPrevAperf[n] = ap;
+	if (!pmp || mp <= pmp) return;
+	const uint64_t dm = mp - pmp;
+	if (!dm) return;
+	const uint32_t base = gCoreType[n] == 0x20 ? 1800 : 2400;   // base clock of this chip, MHz
+	gMHz[n] = (uint32_t)(((uint64_t)base * (ap - pap)) / dm);
+}
+static int profileSysctl SYSCTL_HANDLER_ARGS {
+	int v = gProfile;
+	const int e = sysctl_handle_int(oidp, &v, 0, req);
+	if (!e && req->newptr) {
+		if (v < 0 || v >= kProfMax) return EINVAL;
+		gProfileOn = true;
+		gProfile = v;
+		hcApplyProfile();
+	}
+	return e;
+}
+SYSCTL_PROC(_debug, OID_AUTO, hc_profile, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_ANYBODY | CTLFLAG_LOCKED, nullptr, 0, profileSysctl, "I", "");
+static int telemetrySysctl SYSCTL_HANDLER_ARGS {
+	if (gRdv) gRdv(hcSampleCpu, nullptr);
+	uint32_t pmax = 0, emax = 0;
+	for (int i = 0; i < 64; i++) {
+		if (!gProcArray || !gProcArray[i]) continue;
+		if (gCoreType[i] == 0x40) { if (gMHz[i] > pmax) pmax = gMHz[i]; }
+		else if (gCoreType[i] == 0x20) { if (gMHz[i] > emax) emax = gMHz[i]; }
+	}
+	snprintf(gTele, sizeof(gTele), "temp %d C | P %u MHz | E %u MHz | profile %d | pl %s | ac %d | thermal %s",
+	         hcTempC(), pmax, emax, gProfile, gPlRep, gLastAC,
+	         gThermalHot ? "on" : "off");
+	return sysctl_handle_string(oidp, gTele, 0, req);
+}
+SYSCTL_PROC(_debug, OID_AUTO, hc_telemetry, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_ANYBODY | CTLFLAG_LOCKED, nullptr, 0, telemetrySysctl, "A", "");
+static int profrepSysctl SYSCTL_HANDLER_ARGS { return sysctl_handle_string(oidp, gProfRep, 0, req); }
+SYSCTL_PROC(_debug, OID_AUTO, hc_profrep, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_ANYBODY | CTLFLAG_LOCKED, nullptr, 0, profrepSysctl, "A", "");
 
 static bool pwrSourcePublished(void *, void *, IOService *svc, IONotifier *) {
 	if (!svc || gPwrSrc) return true;
@@ -780,6 +934,9 @@ static void hcInstall(KernelPatcher &patcher) {
 	sysctl_register_oid(&sysctl__debug_hc_selftest);
 	sysctl_register_oid(&sysctl__debug_hc_boost);
 	sysctl_register_oid(&sysctl__debug_hc_hwp);
+	sysctl_register_oid(&sysctl__debug_hc_profile);
+	sysctl_register_oid(&sysctl__debug_hc_profrep);
+	sysctl_register_oid(&sysctl__debug_hc_telemetry);
 	uint32_t a, b, c, d;
 	cpuidx(7, 0, a, b, c, d);
 	if (!((d >> 15) & 1)) { gState = 4; hcLog("not a hybrid CPU (CPUID.07H:EDX[15] = 0), nothing to do"); return; }
@@ -790,6 +947,7 @@ static void hcInstall(KernelPatcher &patcher) {
 	gCpuNumber = reinterpret_cast<int (*)()>(patcher.solveSymbol(K, "_cpu_number")); patcher.clearError();
 	auto rdv = reinterpret_cast<void (*)(void (*)(void *), void *)>(patcher.solveSymbol(K, "_mp_rendezvous_no_intrs")); patcher.clearError();
 	if (!fn || !gQos || !gProcArray || !gCpuNumber || !rdv) { gState = 2; hcLog("kernel symbols not found"); return; }
+	gRdv = rdv;   // the same rendezvous the probe uses, for the per-CPU profile and telemetry passes
 	rdv(hcProbe, nullptr);
 	for (uint32_t i = 0; i < 64; i++) {
 		if (!gProcArray[i]) continue;
@@ -815,6 +973,19 @@ static void hcInstall(KernelPatcher &patcher) {
 		         gHwpApplied, gHwpFailed, gHwpNotEnabled, gHwpNoHwp, gHwpNoEpp, gHwpBadType);
 		hcLog("hwp: %s", gHwpRep);
 	}
+	// Power profiles (plan phase 6): opt-in, behind the same HWP gates as the EPP path above.
+	int prof = -1;
+	if (PE_parse_boot_argn("hcprofile", &prof, sizeof(prof)) && prof >= 0 && prof < kProfMax) {
+		gProfile = prof; gProfileOn = true;
+	}
+	char th[16] {};
+	if (PE_parse_boot_argn("hcthermal", th, sizeof(th))) {
+		int hot = 0, cool = 0;
+		if (sscanf(th, "%d,%d", &hot, &cool) == 2 && hot > 40 && hot <= 110 && cool > 20 && cool < hot) {
+			gThermalHot = hot; gThermalCool = cool;
+		} else hcLog("hcthermal=%s ignored (want hot,cool with cool < hot)", th);
+	}
+	if (gProfileOn) hcApplyProfile();
 	schedInstall(patcher, fn);
 	perfInstall(patcher);
 	// power auto-mode: boot-arg hcpower=bat,ac (e.g. hcpower=4,2) enables auto-switching by power source
@@ -836,6 +1007,7 @@ static void hcInstall(KernelPatcher &patcher) {
 			gPwrTc = thread_call_allocate(pwrTick, nullptr);
 			gPwrNotifier = IOService::addMatchingNotification(
 				gIOPublishNotification, dict, pwrSourcePublished, nullptr);
+			if (gPwrTc) thread_call_enter(gPwrTc);   // the tick also drives the thermal step
 			dict->release();
 		}
 	}
