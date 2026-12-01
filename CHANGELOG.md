@@ -3,7 +3,9 @@
 All notable changes to IntelHybridCores. Kernel offsets come from xnu-12377; each hook is installed only if the kernel
 instructions match byte for byte.
 
-## [Unreleased]
+## [0.3.1] - 2026-12-01
+
+Reference binary for macOS 26.7.3 (25G342).
 
 ### Added
 - `debug.hc_stat=N` (seconds, max 3600) zeroes the counters and samples every CPU every 10 ms for N seconds; `hc_stat`
@@ -66,7 +68,7 @@ First release. Offsets checked on macOS 26.7.2 (25G332).
 - Activity Monitor CPU History labels ("Core N — Performance / Efficiency").
 - Diagnostics: `debug.hc_stat`, `debug.hc_log`; boot-args `-hcoff`, `-hcschedoff`, `-hcperfoff`.
 
-[Unreleased]: https://github.com/rodgod-rr/IntelHybridCores/compare/v0.3.0...HEAD
+[0.3.1]: https://github.com/rodgod-rr/IntelHybridCores/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/rodgod-rr/IntelHybridCores/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/rodgod-rr/IntelHybridCores/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/rodgod-rr/IntelHybridCores/releases/tag/v0.1.0
