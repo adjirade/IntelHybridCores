@@ -5,6 +5,16 @@ instructions match byte for byte.
 
 ## [Unreleased]
 
+### Added
+- `debug.hc_stat=N` (seconds, max 3600) zeroes the counters and samples every CPU every 10 ms for N seconds; `hc_stat`
+  then ends with `occ`: average busy physical P-cores, P-cores with both HyperThreading threads busy, busy E-cores, and
+  the share of samples with an idle E-core while a P-core ran two threads. The choice counters count decisions, not
+  time, so they overstate placement changes (issue #1). No sampling, and no periodic wakeup, unless N is written.
+
+### Documentation
+- README: `hc_tput` reports from the i7-12700F (issue #2) and i9-13900H (issue #1): no gain on saturated builds; keep
+  it off unless a measurement shows otherwise.
+
 ### Changed
 - `debug.hc_stat`: `moved` is printed on its own (`| moved N | strict refused N swapped N |`) instead of inside the
   `strict` group, since it also counts in modes 2/3 (background taken off a P-core when an E-core is idle). Scripts that

@@ -34,7 +34,8 @@
 //  -hcsmtoff (no SMT-aware foreground scheduling on P-cores with HyperThreading).
 //  -hctput (throughput, off by default; sysctl debug.hc_tput=1/0): foreground takes idle P-primaries, then E-cores, then
 //  P HT-siblings, so heavily threaded batch work (compiles, renders) uses every physical core. Needs SMT-aware mode.
-//  Writing any value to debug.hc_stat (e.g. sysctl debug.hc_stat=0) zeroes its counters, to measure one workload.
+//  Writing any value to debug.hc_stat (e.g. sysctl debug.hc_stat=0) zeroes its counters, to measure one workload;
+//  N > 0 (e.g. sysctl debug.hc_stat=120) also samples how many P/E cores are busy, every 10 ms for N seconds ("occ").
 //  hcpower=bat,ac (e.g. hcpower=4,2): auto-switch mode by power source (battery→4, AC→2).
 //  sysctl: debug.hc_mode, debug.hc_stat, debug.hc_perf (0 off, 1 all, 2 not machdep.cpu totals, 3 not hw.physicalcpu; boot-arg hcperf=N), debug.hc_smt (1/0),
 //  debug.hc_power ("bat,ac" to enable, "0" to disable), debug.hc_log.
@@ -274,6 +275,51 @@ static int topoHandler SYSCTL_HANDLER_ARGS {
 	return EINVAL;
 }
 
+// ---- occupancy sampler: hc_stat's choice counters count scheduler decisions, not time (a thread that stays on an
+// E-core makes few choices, one that keeps contending for P-cores makes thousands, and every foreground thread of the
+// system counts). Writing N > 0 to debug.hc_stat zeroes the counters and samples every CPU's state every 10 ms for N
+// seconds (max 3600), so hc_stat also shows how many cores were busy on average. Off otherwise: no periodic wakeups.
+// The CPU running the sampler cannot see what it interrupted and is left out (counted idle), so with every CPU busy
+// the averages read up to one logical CPU low.
+static thread_call_t gOccTc = nullptr;
+static volatile uint64_t gOccEnd = 0;   // mach_absolute_time deadline, 0 = off
+static uint64_t gOcc[5] {};             // samples, busy P physical cores, P cores with both HT threads busy, busy E-cores, samples with an idle E while an HT pair is busy
+static void occSample() {
+	const int self = gCpuNumber();
+	auto busy = [self](uint32_t i) {
+		void *p = gProcArray[i];
+		if (!p || (int)i == self) return false;
+		const int st = fld<int>(p, kProcState);
+		return st == 5 || st == 6;   // DISPATCHING, RUNNING
+	};
+	uint64_t pBusy = 0, pBoth = 0, eBusy = 0, eIdle = 0;
+	const uint64_t phys = gSmtAware ? gPPrimMask : gPMask;   // without HT pairs every P CPU is its own core
+	for (uint64_t m = phys; m; m &= m - 1) {
+		const uint32_t i = (uint32_t)__builtin_ctzll(m);
+		bool b0 = busy(i), b1 = false;
+		if (gSmtAware)
+			for (uint64_t s = gPSecMask; s; s &= s - 1) {
+				const uint32_t j = (uint32_t)__builtin_ctzll(s);
+				if (gSib[j] == i) { b1 = busy(j); break; }
+			}
+		if (b0 || b1) pBusy++;
+		if (b0 && b1) pBoth++;
+	}
+	for (uint64_t m = gEMask; m; m &= m - 1) {
+		const uint32_t i = (uint32_t)__builtin_ctzll(m);
+		if (busy(i)) eBusy++;
+		else if ((int)i != self) eIdle++;
+	}
+	gOcc[0]++; gOcc[1] += pBusy; gOcc[2] += pBoth; gOcc[3] += eBusy;
+	if (eIdle && pBoth) gOcc[4]++;
+}
+static void occTick(thread_call_param_t, thread_call_param_t) {
+	const uint64_t end = gOccEnd;
+	if (!end || mach_absolute_time() >= end) { gOccEnd = 0; return; }
+	occSample();
+	uint64_t dl; clock_interval_to_deadline(10, kMillisecondScale, &dl); thread_call_enter_delayed(gOccTc, dl);
+}
+
 // ---- sysctls
 static int modeSysctl SYSCTL_HANDLER_ARGS {
 	int v = gMode; const int e = sysctl_handle_int(oidp, &v, 0, req);
@@ -287,11 +333,35 @@ static int modeSysctl SYSCTL_HANDLER_ARGS {
 }
 SYSCTL_PROC(_debug, OID_AUTO, hc_mode, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_ANYBODY | CTLFLAG_LOCKED, nullptr, 0, modeSysctl, "I", "");
 static int statSysctl SYSCTL_HANDLER_ARGS {
-	if (req->newptr) { for (int i = 0; i < 9; i++) gSt[i] = 0; for (int i = 0; i < 3; i++) gSmtSt[i] = 0; return 0; }   // any write zeroes the counters
-	char s[400];
-	snprintf(s, sizeof(s), "state %u%s%s%s mode %d%s P 0x%llx E 0x%llx | bg E/P %llu/%llu | fg P/E %llu/%llu | utility E/P %llu/%llu | moved %llu | strict refused %llu swapped %llu | smt prim %llu sec-free %llu sec-cont %llu",
+	if (req->newptr) {   // any write zeroes the counters; N > 0 also samples occupancy for N seconds (0 stops it)
+		char in[16] {};
+		const size_t n = req->newlen < sizeof(in) - 1 ? req->newlen : sizeof(in) - 1;
+		if (n && SYSCTL_IN(req, in, n)) return EINVAL;
+		uint32_t secs = 0;
+		for (size_t i = 0; i < n && in[i] >= '0' && in[i] <= '9' && secs < 3600; i++) secs = secs * 10 + (uint32_t)(in[i] - '0');
+		if (secs > 3600) secs = 3600;
+		gOccEnd = 0;
+		for (int i = 0; i < 9; i++) gSt[i] = 0;
+		for (int i = 0; i < 3; i++) gSmtSt[i] = 0;
+		for (int i = 0; i < 5; i++) gOcc[i] = 0;
+		if (secs && gOccTc && gState == 1) {
+			uint64_t end; clock_interval_to_deadline(secs, kSecondScale, &end);
+			gOccEnd = end;
+			thread_call_enter(gOccTc);
+		}
+		return 0;
+	}
+	char s[512];
+	int len = snprintf(s, sizeof(s), "state %u%s%s%s mode %d%s P 0x%llx E 0x%llx | bg E/P %llu/%llu | fg P/E %llu/%llu | utility E/P %llu/%llu | moved %llu | strict refused %llu swapped %llu | smt prim %llu sec-free %llu sec-cont %llu",
 	         gState, gStrictOk ? " strict-ok" : "", gSmtAware ? (gSmtOn ? " smt" : " smt-off") : "", gTput ? " tput" : "",
 	         gMode, gPowerAuto ? " auto" : "", gPMask, gEMask, gSt[0], gSt[1], gSt[2], gSt[3], gSt[4], gSt[5], gSt[7], gSt[6], gSt[8], gSmtSt[0], gSmtSt[1], gSmtSt[2]);
+	if (const uint64_t ns = gOcc[0]; ns && len > 0 && (size_t)len < sizeof(s)) {
+		auto avg = [ns](uint64_t v) { return v * 100 / ns; };   // hundredths of a core
+		const uint64_t p = avg(gOcc[1]), h = avg(gOcc[2]), e = avg(gOcc[3]), w = gOcc[4] * 100 / ns;
+		snprintf(s + len, sizeof(s) - (size_t)len, " | occ%s %llu smp: P %llu.%02llu/%u (HT pair %llu.%02llu) E %llu.%02llu/%u, E idle while HT pair busy %llu%%",
+		         gOccEnd ? " running" : "", ns, p / 100, p % 100, (unsigned)__builtin_popcountll(gSmtAware ? gPPrimMask : gPMask),
+		         h / 100, h % 100, e / 100, e % 100, (unsigned)__builtin_popcountll(gEMask), w);
+	}
 	return sysctl_handle_string(oidp, s, 0, req);
 }
 SYSCTL_PROC(_debug, OID_AUTO, hc_stat, CTLTYPE_STRING | CTLFLAG_RW | CTLFLAG_ANYBODY | CTLFLAG_LOCKED, nullptr, 0, statSysctl, "A", "");
@@ -531,6 +601,7 @@ static void schedInstall(KernelPatcher &patcher, mach_vm_address_t fn) {
 	if (PE_parse_boot_argn("hcmode", &m, sizeof(m))) gMode = m < 0 ? 0 : m > 4 ? 4 : m;
 	if (gMode == 4 && !gStrictOk) gMode = 3;
 	if (checkKernelArgument("-hctput")) gTput = 1;
+	gOccTc = thread_call_allocate(occTick, nullptr);
 	gState = 1;
 	if (gSmtAware) { sysctl_register_oid(&sysctl__debug_hc_smt); sysctl_register_oid(&sysctl__debug_hc_tput); }
 	hcLog("scheduler: hooked, mode %d%s%s", gMode, gStrictOk ? ", strict available" : "", gSmtAware ? ", SMT aware" : "");
