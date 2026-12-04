@@ -3,6 +3,15 @@
 All notable changes to IntelHybridCores. Kernel offsets come from xnu-12377; each hook is installed only if the kernel
 instructions match byte for byte.
 
+## [0.4.1] - 2026-12-04
+
+Reference binary for macOS 26.7.3 (25G342).
+
+### Fixed
+- 0.4.0 did not load: the PL1 code uses `IOPCIDevice`, but `Info.plist` did not list `com.apple.iokit.IOPCIFamily`,
+  so the kext could not be linked and OpenCore skipped it (no `debug.hc_*` at all). Added the dependency. Use 0.4.1
+  instead of 0.4.0.
+
 ## [0.4.0] - 2026-12-04
 
 Reference binary for macOS 26.7.3 (25G342).
