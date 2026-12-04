@@ -3,6 +3,25 @@
 All notable changes to IntelHybridCores. Kernel offsets come from xnu-12377; each hook is installed only if the kernel
 instructions match byte for byte.
 
+## [0.4.0] - 2026-12-04
+
+Reference binary for macOS 26.7.3 (25G342).
+
+### Added
+- **Package PL1 per power source** (boot-arg `hcpl1=B,A`; **off by default**). Many laptop BIOSes cap the MMIO copy of
+  the package power limit (`MCHBAR + 0x59A0`) at the TDP and leave the real limit to Windows software (Intel DTT, OEM
+  tools); macOS keeps the cap. `hcpl1` sets the MMIO PL1 to B watts on battery and A watts on AC: a number (10-250),
+  `0` (BIOS value) or `msr` (copy the MSR 0x610 PL1). Without a battery the AC value is used. Only the MMIO PL1 is
+  written (never the MSR, PL2, time windows or a locked register); it is re-applied every 5 s if something changes it.
+  Measured on the i5-13450HX: 55 W -> 157 W on AC (as on Windows), WebGL Aquarium 25 -> 28-31 fps with the UHD, CPU
+  average temperature like Windows; under full load the CPU reaches TjMax (100 °C) and throttles, as on Windows.
+- `sysctl debug.hc_pl1` (root: `"B,A"` auto, `"N"` manual, `"off"`) and `debug.hc_pl1_info` (source, MMIO and MSR
+  PL1/PL2, effective PL1, lock bits, TDP, configurable-TDP levels, writes and rewrites).
+
+### Changed
+- The battery/AC watcher (`IOPMPowerSource`) is installed on every Intel CPU, for `hcpl1`; the mode switching
+  (`hcpower`) still needs the hybrid scheduler part. The PL1 part also works on non-hybrid Intel CPUs.
+
 ## [0.3.1] - 2026-12-01
 
 Reference binary for macOS 26.7.3 (25G342).

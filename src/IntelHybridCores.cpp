@@ -39,6 +39,8 @@
 //  hcpower=bat,ac (e.g. hcpower=4,2): auto-switch mode by power source (battery→4, AC→2).
 //  sysctl: debug.hc_mode, debug.hc_stat, debug.hc_perf (0 off, 1 all, 2 not machdep.cpu totals, 3 not hw.physicalcpu; boot-arg hcperf=N), debug.hc_smt (1/0),
 //  debug.hc_power ("bat,ac" to enable, "0" to disable), debug.hc_log.
+//  hcpl1=bat,ac (e.g. hcpl1=55,157 or hcpl1=0,msr): package PL1 in MCHBAR by power source, also on non-hybrid Intel
+//  CPUs; off by default. sysctl debug.hc_pl1 (root), debug.hc_pl1_info. See "package PL1" below.
 //
 //  Every kernel offset below comes from xnu-12377 and was checked on macOS 26.7.2 (25G332) and 26.7.3 (25G342). Each hook is installed only
 //  if the instructions that use those offsets are found byte for byte; otherwise that part stays off (see debug.hc_log).
@@ -49,6 +51,8 @@
 #include <IOKit/IOService.h>
 #include <IOKit/IODeviceTreeSupport.h>
 #include <IOKit/IONotifier.h>
+#include <IOKit/pci/IOPCIDevice.h>
+#include <IOKit/IOMemoryDescriptor.h>
 #include <kern/thread_call.h>
 #include <sys/sysctl.h>
 
@@ -428,11 +432,165 @@ static int powerSysctl SYSCTL_HANDLER_ARGS {
 }
 SYSCTL_PROC(_debug, OID_AUTO, hc_power, CTLTYPE_STRING | CTLFLAG_RW | CTLFLAG_ANYBODY | CTLFLAG_LOCKED, nullptr, 0, powerSysctl, "A", "");
 
+// ---- package PL1 (long-term power limit) in MCHBAR, per power source. Optional, off unless hcpl1= is given.
+// The package power limit lives in two places: MSR 0x610 and the MMIO copy PKG_RAPL_LIMIT (MCHBAR + 0x59A0); the CPU
+// uses the lower of the two. Many laptop BIOSes set the MMIO PL1 to the TDP (e.g. 55 W on an i5-13450HX) and leave the
+// real limit to the vendor's Windows software (Intel DTT, OEM power tools), which raises it on AC. macOS has none of
+// that, so the package stays at the TDP. This writes only the MMIO PL1 (bits 14:0 + enable bit 15), never the MSR, PL2,
+// time windows or the lock bit, and never when the BIOS locked the register (bit 63).
+//   hcpl1=B,A   watts on battery (B) and on AC (A); 0 = leave the BIOS value; "msr" = copy the MSR 0x610 PL1 (lifts
+//               only the MMIO cap, adds no number of its own). E.g. hcpl1=55,157 or hcpl1=0,msr. Without a battery
+//               (desktop) the AC value is used.
+//   debug.hc_pl1       (root) read: config; write "B,A" (auto), "N" (manual N W until the next "B,A"), "off" (BIOS value
+//                      back, stop managing)
+//   debug.hc_pl1_info  source, target, MMIO and MSR limits, effective limit, lock, TDP, cTDP levels, writes
+// The source is polled every 5 s (the same IOPMPowerSource as hcpower); each round re-applies the target if anything
+// changed it (sleep/wake, other software) and counts that as a rewrite.
+static constexpr int kPl1Bios = 0, kPl1Msr = -1;
+static int gPl1Bat = kPl1Bios, gPl1Ac = kPl1Bios, gPl1Manual = 0;   // manual: W > 0 overrides both while set
+static bool gPl1On = false;
+static volatile uint32_t *gMch = nullptr;   // MCHBAR + 0x5000, one page
+static IOMemoryMap *gMchMap = nullptr;
+static uint32_t gPl1Orig = 0, gPl1Unit = 3;   // BIOS value of the MMIO low dword; power unit = 1/2^n W (MSR 0x606)
+static int gPl1Src = -1;                       // -1 unknown, 0 battery, 1 AC, 2 no battery (treated as AC)
+static uint32_t gPl1St[4] {};                  // writes, rewrites, rounds, mapping failures
+static thread_call_t gPl1Tc = nullptr;
+static inline uint64_t rdmsr64(uint32_t m) { uint32_t lo, hi; __asm__ volatile("rdmsr" : "=a"(lo), "=d"(hi) : "c"(m)); return (uint64_t(hi) << 32) | lo; }
+static inline uint32_t pwW(uint32_t raw) { return (raw & 0x7FFF) >> gPl1Unit; }   // power field -> whole watts
+static volatile uint32_t *mchMap() {
+	if (gMch) return gMch;
+	IOPCIDevice *hb = nullptr;
+	if (auto it = IOService::getMatchingServices(IOService::serviceMatching("IOPCIDevice"))) {
+		while (auto o = it->getNextObject()) {
+			auto d = OSDynamicCast(IOPCIDevice, o);
+			if (d && !d->getBusNumber() && !d->getDeviceNumber() && !d->getFunctionNumber()) { hb = d; hb->retain(); break; }
+		}
+		it->release();
+	}
+	if (!hb) { gPl1St[3]++; return nullptr; }
+	const uint64_t mb = (uint64_t(hb->configRead32(0x4C)) << 32) | hb->configRead32(0x48);
+	const uint16_t vendor = hb->configRead16(0);
+	hb->release();
+	if (vendor != 0x8086 || !(mb & 1)) { gPl1St[3]++; return nullptr; }   // Intel host bridge, MCHBAR enabled
+	// physical address: withAddressRange(pa, ..., kernel_task) would treat it as virtual (panic)
+	auto md = IOMemoryDescriptor::withPhysicalAddress((mb & ~0x7FFFULL) + 0x5000, 0x1000, kIODirectionInOut);
+	if (!md) { gPl1St[3]++; return nullptr; }
+	gMchMap = md->createMappingInTask(kernel_task, 0, kIOMapAnywhere | kIOMapInhibitCache); md->release();
+	if (!gMchMap) { gPl1St[3]++; return nullptr; }
+	gMch = reinterpret_cast<volatile uint32_t *>(gMchMap->getVirtualAddress());
+	gPl1Orig = gMch[0x9A0 / 4];
+	gPl1Unit = uint32_t(rdmsr64(0x606) & 0xF);
+	hcLog("pl1: MCHBAR 0x%llx, MMIO PL1 %u W (BIOS), MSR PL1 %u W%s", mb & ~0x7FFFULL, pwW(gPl1Orig),
+	      pwW(uint32_t(rdmsr64(0x610))), (gMch[0x9A4 / 4] >> 31) ? ", MMIO locked: will not write" : "");
+	return gMch;
+}
+static uint32_t pl1Field(int w) {   // target power field (unit steps); 0 = BIOS value
+	if (w == kPl1Msr) { const uint32_t m = uint32_t(rdmsr64(0x610)); return (m & 0x8000) ? (m & 0x7FFF) : 0; }
+	return w > 0 ? uint32_t(w) << gPl1Unit : 0;
+}
+static void pl1Apply() {
+	gPl1St[2]++;
+	if (!gPl1On) return;
+	auto p = mchMap();
+	if (!p || (p[0x9A4 / 4] >> 31)) return;
+	int src = 2;
+	if (gPwrSrc) if (auto c = OSDynamicCast(OSBoolean, gPwrSrc->getProperty("ExternalConnected"))) src = c->isTrue() ? 1 : 0;
+	const bool same = src == gPl1Src; gPl1Src = src;
+	const int w = gPl1Manual > 0 ? gPl1Manual : src ? gPl1Ac : gPl1Bat;
+	const uint32_t f = pl1Field(w), cur = p[0x9A0 / 4];
+	const uint32_t want = f ? ((cur & ~0x7FFFu) | f | 0x8000u) : gPl1Orig;
+	if (cur == want) return;
+	if (same && gPl1St[0]) gPl1St[1]++;   // same source, value changed under us
+	p[0x9A0 / 4] = want; gPl1St[0]++;
+	hcLog("pl1: %s -> %u W", src == 0 ? "battery" : src == 1 ? "AC" : "no battery", pwW(want));
+}
+static void pl1Tick(thread_call_param_t, thread_call_param_t) {
+	pl1Apply();
+	uint64_t dl; clock_interval_to_deadline(5, kSecondScale, &dl); thread_call_enter_delayed(gPl1Tc, dl);
+}
+static bool pl1Parse(const char *s, int &v) {   // "msr" or watts (0 or 10..250)
+	if (!strncmp(s, "msr", 3)) { v = kPl1Msr; return true; }
+	int n = 0; const char *q = s;
+	if (*q < '0' || *q > '9') return false;
+	while (*q >= '0' && *q <= '9') n = n * 10 + (*q++ - '0');
+	if (n && (n < 10 || n > 250)) return false;
+	v = n; return true;
+}
+static bool pl1ParsePair(const char *s, int &b, int &a) {
+	const char *c = strchr(s, ',');
+	return c && pl1Parse(s, b) && pl1Parse(c + 1, a);
+}
+static void pl1Fmt(char *t, size_t n, int w) {
+	if (w == kPl1Msr) snprintf(t, n, "msr"); else snprintf(t, n, "%d", w);
+}
+static int pl1Sysctl SYSCTL_HANDLER_ARGS {
+	char buf[24], b[8], a[8];
+	pl1Fmt(b, sizeof(b), gPl1Bat); pl1Fmt(a, sizeof(a), gPl1Ac);
+	if (!gPl1On) snprintf(buf, sizeof(buf), "off");
+	else if (gPl1Manual > 0) snprintf(buf, sizeof(buf), "%d", gPl1Manual);
+	else snprintf(buf, sizeof(buf), "%s,%s", b, a);
+	const int e = sysctl_handle_string(oidp, buf, sizeof(buf), req);
+	if (e || !req->newptr) return e;
+	int vb, va;
+	if (!strncmp(buf, "off", 3)) {
+		gPl1On = false; gPl1Manual = 0;
+		if (auto p = mchMap()) if (!(p[0x9A4 / 4] >> 31)) p[0x9A0 / 4] = gPl1Orig;
+		hcLog("pl1: off, BIOS value back");
+	} else if (pl1ParsePair(buf, vb, va)) {
+		gPl1Bat = vb; gPl1Ac = va; gPl1Manual = 0; gPl1Src = -1; gPl1On = true;
+		hcLog("pl1: auto %s (battery,AC)", buf);
+	} else if (pl1Parse(buf, vb) && vb >= 10) {
+		gPl1Manual = vb; gPl1On = true;
+		hcLog("pl1: manual %d W", vb);
+	} else return EINVAL;
+	if (gPl1On && !gPl1Tc && (gPl1Tc = thread_call_allocate(pl1Tick, nullptr))) thread_call_enter(gPl1Tc);
+	else pl1Apply();
+	return 0;
+}
+SYSCTL_PROC(_debug, OID_AUTO, hc_pl1, CTLTYPE_STRING | CTLFLAG_RW | CTLFLAG_LOCKED, nullptr, 0, pl1Sysctl, "A", "");
+static int pl1InfoSysctl SYSCTL_HANDLER_ARGS {
+	char t[400]; size_t L = 0;
+	auto p = mchMap();
+	const uint64_t msr = rdmsr64(0x610);
+	const uint32_t mlo = uint32_t(msr), mhi = uint32_t(msr >> 32);
+	const char *src = gPl1Src == 0 ? "battery" : gPl1Src == 1 ? "AC" : gPl1Src == 2 ? "no battery (AC)" : "?";
+	L += (size_t)snprintf(t + L, sizeof(t) - L, "%s | source %s", gPl1On ? (gPl1Manual > 0 ? "manual" : "auto") : "off", src);
+	uint32_t eff = (mlo & 0x8000) ? pwW(mlo) : 0;
+	if (p) {
+		const uint32_t lo = p[0x9A0 / 4], hi = p[0x9A4 / 4];
+		if ((lo & 0x8000) && (!eff || pwW(lo) < eff)) eff = pwW(lo);
+		L += (size_t)snprintf(t + L, sizeof(t) - L, " | MMIO PL1 %u W%s PL2 %u W%s (BIOS PL1 %u W) lock %u", pwW(lo), (lo & 0x8000) ? "" : " (off)",
+		              pwW(hi), (hi & 0x8000) ? "" : " (off)", pwW(gPl1Orig), hi >> 31);
+	} else L += (size_t)snprintf(t + L, sizeof(t) - L, " | MMIO not mapped");
+	L += (size_t)snprintf(t + L, sizeof(t) - L, " | MSR PL1 %u W%s PL2 %u W%s lock %u | effective PL1 %u W", pwW(mlo), (mlo & 0x8000) ? "" : " (off)",
+	              pwW(mhi), (mhi & 0x8000) ? "" : " (off)", mhi >> 31, eff);
+	if (p) L += (size_t)snprintf(t + L, sizeof(t) - L, " | TDP %u W", pwW(p[0x930 / 4]));
+	const uint32_t levels = uint32_t(rdmsr64(0xCE) >> 33) & 3;   // MSR_PLATFORM_INFO: number of cTDP levels
+	if (levels >= 1) L += (size_t)snprintf(t + L, sizeof(t) - L, " | cTDP L1 %u W", pwW(uint32_t(rdmsr64(0x649))));
+	if (levels >= 2) L += (size_t)snprintf(t + L, sizeof(t) - L, " L2 %u W", pwW(uint32_t(rdmsr64(0x64A))));
+	snprintf(t + L, sizeof(t) - L, " | writes %u rewrites %u", gPl1St[0], gPl1St[1]);
+	return sysctl_handle_string(oidp, t, 0, req);
+}
+SYSCTL_PROC(_debug, OID_AUTO, hc_pl1_info, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_ANYBODY | CTLFLAG_LOCKED, nullptr, 0, pl1InfoSysctl, "A", "");
+static void pl1Install() {
+	uint32_t a0, b0, c0, d0; cpuidx(0, 0, a0, b0, c0, d0);
+	if (b0 != 0x756e6547 || d0 != 0x49656e69 || c0 != 0x6c65746e) return;   // GenuineIntel only (MSRs, MCHBAR layout)
+	sysctl_register_oid(&sysctl__debug_hc_pl1); sysctl_register_oid(&sysctl__debug_hc_pl1_info);
+	char arg[24] {};
+	if (!PE_parse_boot_argn("hcpl1", arg, sizeof(arg))) return;
+	int b, a;
+	if (!pl1ParsePair(arg, b, a)) { hcLog("pl1: bad hcpl1=%s (want B,A: watts, 0 or msr)", arg); return; }
+	gPl1Bat = b; gPl1Ac = a; gPl1On = true;
+	hcLog("pl1: auto hcpl1=%s", arg);
+	if ((gPl1Tc = thread_call_allocate(pl1Tick, nullptr))) { uint64_t dl; clock_interval_to_deadline(5, kSecondScale, &dl); thread_call_enter_delayed(gPl1Tc, dl); }
+}
+
 static bool pwrSourcePublished(void *, void *, IOService *svc, IONotifier *) {
 	if (!svc || gPwrSrc) return true;
 	svc->retain(); gPwrSrc = svc;
 	hcLog("power: watching %s", svc->getName());
 	if (gPwrTc) thread_call_enter(gPwrTc);
+	if (gPl1Tc) thread_call_enter(gPl1Tc);
 	return true;
 }
 
@@ -609,6 +767,11 @@ static void schedInstall(KernelPatcher &patcher, mach_vm_address_t fn) {
 
 static void hcInstall(KernelPatcher &patcher) {
 	sysctl_register_oid(&sysctl__debug_hc_mode); sysctl_register_oid(&sysctl__debug_hc_stat); sysctl_register_oid(&sysctl__debug_hc_log);
+	pl1Install();   // independent of the hybrid part: also on non-hybrid Intel CPUs
+	if (auto dict = IOService::serviceMatching("IOPMPowerSource")) {   // battery/AC source for hcpower and hcpl1
+		gPwrNotifier = IOService::addMatchingNotification(gIOPublishNotification, dict, pwrSourcePublished, nullptr);
+		dict->release();
+	}
 	uint32_t a, b, c, d;
 	cpuidx(7, 0, a, b, c, d);
 	if (!((d >> 15) & 1)) { gState = 4; hcLog("not a hybrid CPU (CPUID.07H:EDX[15] = 0), nothing to do"); return; }
@@ -640,15 +803,7 @@ static void hcInstall(KernelPatcher &patcher) {
 		}
 	}
 	sysctl_register_oid(&sysctl__debug_hc_power);
-	if (gState == 1) {
-		auto dict = IOService::serviceMatching("IOPMPowerSource");
-		if (dict) {
-			gPwrTc = thread_call_allocate(pwrTick, nullptr);
-			gPwrNotifier = IOService::addMatchingNotification(
-				gIOPublishNotification, dict, pwrSourcePublished, nullptr);
-			dict->release();
-		}
-	}
+	if (gState == 1 && (gPwrTc = thread_call_allocate(pwrTick, nullptr)) && gPwrSrc) thread_call_enter(gPwrTc);
 }
 
 static const char *bootargOff[] {"-hcoff"};

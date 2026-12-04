@@ -12,6 +12,7 @@ Intel macOS never ran on a hybrid Mac, so it treats every core of an Alder Lake 
 | P-core HyperThreading | Foreground avoids the sibling thread of a busy P-core (like Linux ITMT) |
 | `hw.physicalcpu` / System Information | Real core count (10 instead of 16) and "Hyper-Threading: Enabled" |
 | Battery ↔ AC | Mode switches by itself (e.g. 4 on battery, 2 on AC) |
+| Package PL1 (optional) | Lifts the BIOS power cap per battery/AC (e.g. 55 W → 157 W on AC, as on Windows) |
 
 > **Warning:** kernel offsets come from xnu-12377 and were checked on **macOS 26.7.2 (25G332)** and **26.7.3 (25G342)**, on an i5-13450HX (6P + 4E). Each hook is installed only if the kernel instructions match byte for byte; on another macOS version, whatever does not match stays off (see `sysctl debug.hc_log`). Tested here on an i5-13450HX; there is a working report on an i9-13900H (6P + 8E) in [issue #1](https://github.com/rodgod-rr/IntelHybridCores/issues/1) and on an i7-12700F (8P + 4E, Alder Lake desktop) in [issue #2](https://github.com/rodgod-rr/IntelHybridCores/issues/2). Use at your own risk, with a rescue USB at hand.
 
@@ -53,6 +54,16 @@ Real-time threads (audio, video) are never touched. A background thread promoted
 
 **Battery ↔ AC:** boot-arg `hcpower=B,A` (e.g. `hcpower=4,2`) uses mode B on battery and A on AC; `sysctl debug.hc_power="4,2"` turns it on at runtime and `"0"` off. The mode changes only when the source changes, so a manual `debug.hc_mode` stays until the next plug/unplug. If mode 4 is not available it falls back to 3.
 
+**Package PL1 (optional, off by default; since 0.4.0):** many laptop BIOSes cap the package's long-term power limit (PL1) at the TDP in the MMIO copy of the RAPL limit (`MCHBAR + 0x59A0`), and leave the real limit to the vendor's Windows software (Intel DTT and OEM tools raise it on AC). macOS has none of that, so the CPU stays at the TDP under sustained load (55 W on the i5-13450HX, while Windows runs 157 W on AC). Boot-arg `hcpl1=B,A` sets the MMIO PL1 to B watts on battery and A watts on AC:
+
+| Value | Meaning |
+|---|---|
+| `N` (10–250) | N watts |
+| `0` | leave the BIOS value |
+| `msr` | copy the PL1 that the BIOS put in MSR 0x610 (removes only the extra MMIO cap, adds no number of its own) |
+
+Examples: `hcpl1=55,157` (this laptop, matching Windows), `hcpl1=0,msr` (BIOS on battery, MSR value on AC). Without a battery (desktop) the AC value is used. The CPU obeys the **lower** of the MMIO and MSR limits, so raising one alone may change nothing; `sysctl debug.hc_pl1_info` shows both, the effective PL1, the lock bits, the TDP and the configurable-TDP levels. To pick a value, compare with Windows (HWiNFO or ThrottleStop show the PL1 in use on AC). Only the MMIO PL1 is written: never the MSR, PL2, the time windows or a register the BIOS locked (bit 63). The value is re-applied every 5 s if something changes it (sleep/wake). At runtime (root): `sudo sysctl debug.hc_pl1="55,157"` (auto), `="110"` (manual), `="off"` (BIOS value back). **A higher PL1 means more heat:** under full load the CPU may run at its TjMax (100 °C on this chip) and protect itself by throttling, as it does on Windows; use a lower AC value if you prefer it cooler.
+
 **HyperThreading:** on by default; `sysctl debug.hc_smt=0/1` at runtime, boot-arg `-hcsmtoff` at boot.
 
 **Throughput (off by default):** `sysctl debug.hc_tput=1` at runtime, boot-arg `-hctput` at boot. Foreground work takes an idle P-core primary thread first, then an E-core, and only then the HyperThreading sibling of a busy P-core, so heavily threaded batch work (compiles, renders) uses all physical cores: an idle E-core does more work than a P-core sibling that shares execution with its busy twin. A lone thread still gets an idle P-core. Needs HyperThreading handling (`smt` in `hc_stat`). Measured on the i5-13450HX (6P + 4E, mode 2, AC), 10 copies of a fixed CPU loop: short (~10 s) 9.2-10.3 s off vs 8.1-8.5 s on (~15% faster); sustained (~30 s, power/thermal limited) 36.4 s vs 34.1 s on average over 4 rounds (~6% faster, noisy); ~1 min with fans at 100%: 73.3 s vs 72.0 s (within noise). The gain is largest in short bursts, while the CPU still runs above its sustained power limit; once the package is power-limited, which cores run the work matters little on this laptop chip (a desktop part with a higher sustained limit may keep more of it). E-core share of foreground choices 9-13% -> 27-32%. One copy alone: ~30 s 32.4-32.8 s off vs 30.3-33.1 s on; ~1 min 65.4-68.0 s off vs 64.4-71.1 s on (no penalty). Reports from other machines: on an i7-12700F desktop (8P + 4E, [issue #2](https://github.com/rodgod-rr/IntelHybridCores/issues/2)) the E-core share of foreground choices went 5% -> 25%, but an Unreal Engine 5 clean rebuild took the same time (1277.6 s off vs 1276.2 s on, 934 actions, 12 clang workers) and a ShaderCompileWorker build difference disappeared in a same-boot control. On an i9-13900H laptop (6P + 8E, [issue #1](https://github.com/rodgod-rr/IntelHybridCores/issues/1)), 10 or 14 copies of a fixed CPU loop stayed within ±1.5% (run-to-run noise), while one copy alone was ~8% faster with it on in all 3 rounds (7.64 s -> 7.02 s). So far it does **not** speed up saturated builds on any tested chip: whatever the E-cores add is roughly offset by the HyperThreading siblings no longer used. Off by default; leave it off unless your own measurement shows a gain. The choice counters exaggerate how much placement changes; `sysctl debug.hc_stat=N` (see Install) measures it over time.
@@ -68,7 +79,7 @@ Real-time threads (audio, video) are never touched. A background thread promoted
 
 The default is 2 because of About This Mac (see Pitfalls).
 
-Other boot-args: `-hcoff` (all off), `-hcschedoff` (no scheduler hooks), `-hcperfoff` (no `hw.perflevel`, totals or labels).
+Other boot-args: `-hcoff` (all off), `-hcschedoff` (no scheduler hooks), `-hcperfoff` (no `hw.perflevel`, totals or labels), `hcpl1=B,A` (package PL1, see above).
 
 ## Install
 
@@ -77,12 +88,12 @@ Other boot-args: `-hcoff` (all off), `-hcschedoff` (no scheduler hooks), `-hcper
 3. Reboot and check:
 
 ```bash
-sysctl debug.hc_stat debug.hc_log hw.nperflevels hw.perflevel1.name hw.physicalcpu debug.hc_smt debug.hc_power
+sysctl debug.hc_stat debug.hc_log hw.nperflevels hw.perflevel1.name hw.physicalcpu debug.hc_smt debug.hc_power debug.hc_pl1_info
 ```
 
 `state 1` = scheduler hooked; `strict-ok` = mode 4 available; `smt` = HyperThreading handled; `auto` = battery/AC switching on; `tput` = throughput on. The counters show how many choices went to the requested type (`bg E/P`, `fg P/E`) and, for foreground on P-cores, how many went to a primary thread (`smt prim`), to a secondary whose sibling was idle (`sec-free`) or busy (`sec-cont`). `moved` counts background threads taken off a P-core: always in mode 4, and in modes 2/3 when an E-core is idle, so a large `moved` in mode 2 is expected. The `strict` group only counts in mode 4: `refused` (a P-core refused a background thread from the shared queue) and `swapped` (a background thread was sent to an E-core instead of a P-core). Before 0.3.1, `moved` was printed inside the `strict` group. Writing any value (`sysctl debug.hc_stat=0`) zeroes the counters, to measure a single workload such as one build. These counters count scheduler *choices*, not time: a thread that stays on one core makes few choices and one that keeps being preempted makes many, and every foreground thread of the system counts, so they show the direction of a change rather than how much each core type actually ran. Since 0.3.1, writing a number of seconds (`sysctl debug.hc_stat=120`, max 3600) also zeroes the counters and samples every CPU every 10 ms for that long; `hc_stat` then ends with `occ N smp: P a/b (HT pair c) E d/e, E idle while HT pair busy f%`: the average number of busy physical P-cores out of b, of P-cores with both HyperThreading threads busy, and of busy E-cores out of e, and the share of samples where an E-core sat idle while some P-core ran two threads (`running` while sampling). The sampler's own CPU is counted idle, so with every CPU busy the averages read up to one logical CPU low. Without a number there is no sampling and no periodic wakeup.
 
-Reference binary 0.3.1 (macOS 26.7.3 / 25G342): [`dist/`](dist). 0.3.1 adds the occupancy sampler (`sysctl debug.hc_stat=N`) and prints `moved` outside the `strict` group; 0.3.0 added the throughput option (`hc_tput`) and the `hc_stat` reset; the 0.3.0, 0.2.0 and 0.1.0 binaries are in the git history. To build: `DEPS=/folder/with/MacKernelSDK+Lilu.kext bash build.sh`.
+Reference binary 0.4.0 (macOS 26.7.3 / 25G342): [`dist/`](dist). 0.4.0 adds the optional package PL1 per power source (`hcpl1`); 0.3.1 added the occupancy sampler (`sysctl debug.hc_stat=N`) and prints `moved` outside the `strict` group; 0.3.0 added the throughput option (`hc_tput`) and the `hc_stat` reset; the 0.3.1, 0.3.0, 0.2.0 and 0.1.0 binaries are in the git history. To build: `DEPS=/folder/with/MacKernelSDK+Lilu.kext bash build.sh`.
 
 ## How it works (and how to port it to another version)
 
@@ -116,6 +127,9 @@ Activity Monitor reads the IODeviceTree `cpus` service and, on each child, `clus
 ### 5. Battery ↔ AC
 The battery service (`IOPMPowerSource`, e.g. `AppleSmartBattery`) is published once at boot: the publish notification does **not** fire again on plug/unplug. IntelHybridCores keeps the service and reads `ExternalConnected` every 5 s (`thread_call`).
 
+### 6. Package PL1
+The MMIO RAPL limit is at `MCHBAR + 0x59A0` (PL1 in bits 14:0 with enable bit 15, PL2 in the high dword, lock in bit 63), with the TDP at `+0x5930`; the power unit comes from MSR 0x606 (1/8 W here). MCHBAR is the host bridge (PCI 0:0.0) config `0x48/0x4C`. The page is mapped with `IOMemoryDescriptor::withPhysicalAddress`, looked up lazily from the 5 s timer (PCI is not published yet when Lilu loads the plugin). Only on GenuineIntel CPUs; the PL1 part works on non-hybrid CPUs too.
+
 ### Pitfalls (each one cost a panic or a failed test)
 
 - **About This Mac picks the CPU name from `machdep.cpu.core_count`.** It combines the SMBIOS processor type with that total and looks it up in a table of CPUs Apple shipped. With 16 "cores" nothing matches and it shows the real CPUID name; with type `0x0F01` (Xeon W, common in OpenCore configs) and 10 cores it matches the iMac Pro's "Xeon W 10-Core". That is why the default (`hc_perf=2`) fixes `hw.physicalcpu`, which programs use, and leaves the kernel's `machdep.cpu.core_count`. Setting `ProcessorType` to a Core i5 code on a MacBookPro16,1 SMBIOS (a model that only had i7/i9) gives an "unknown" CPU.
@@ -125,6 +139,7 @@ The battery service (`IOPMPowerSource`, e.g. `AppleSmartBattery`) is published o
 - **Unused arguments are not passed.** `thread_select` calls `choose_thread` with only `(processor, priority)` because the original ignores the rest; the third argument (`prev`) is garbage.
 - **Refusing a thread needs `must_idle`.** If `choose_thread` returns nothing while the queue is non-empty, `thread_select` loops forever. Set `processor->must_idle` (+`0x71`), the same exit the kernel uses for NO_SMT threads.
 - **Functions starting with a relative jump** (`ml_cpu_get_info_type`, `ml_cpu_cache_sharing`, `ml_get_cpu_number_type`) do not work with Lilu's trampoline.
+- **A physical address is not a virtual one.** Mapping MCHBAR with `IOMemoryDescriptor::withAddressRange(pa, ..., kernel_task)` treats it as a kernel virtual address and panics on the first read; use `withPhysicalAddress`.
 - **In zsh, `log` is a builtin.** To read the system log, use `/usr/bin/log show`.
 - Logs from kexts injected by OpenCore often do not reach `log show`; IntelHybridCores keeps its last messages in `sysctl debug.hc_log`.
 
