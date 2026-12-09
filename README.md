@@ -21,6 +21,29 @@ Intel macOS never ran on a hybrid Mac, so it treats every core of an Alder Lake 
 | `hw.physicalcpu` / System Information | Real core count and "Hyper-Threading: Enabled" |
 | Battery <-> AC | Mode switches by itself (e.g. 4 on battery, 2 on AC) |
 
+## Advanced features
+
+- Strict mode counters (modes 2/3) with starvation guard (mode 4).
+- Occupancy sampler (`hc_stat=N`) for busy P/E cores over time.
+- Throughput option (`hc_tput`) with 1-minute measurements.
+- Per-application mode rules via LaunchAgents.
+- Battery/AC mode switching (`hcpower=B,A`).
+- Sleep/wake state check and boot-loop log.
+- Self-test and signature-based scheduler offsets.
+- Diagnostics tooling (`collect-diag.sh`, `scan-kernel.py`, `verify-topology.sh`).
+- Debug sysctls: `debug.hc_mode`, `debug.hc_stat`, `debug.hc_log`, `debug.hc_power`, `debug.hc_pl1`.
+
+## Tools
+
+- `tools/bench.sh`: throughput benchmark.
+- `tools/soak.sh`: soak test.
+- `tools/modeswitch.sh`: manual mode switch.
+- `tools/collect-diag.sh`: diagnostics.
+- `tools/install-esp.sh`: install kext to ESP.
+- `tools/install-persist.sh`: install persist daemon.
+- `tools/cpu-boost.1s.sh`, `tools/hc-boostctl.sh`: boost control.
+- `tools/verify-topology.sh`, `tools/verify-strict-resolve.py`: verification.
+
 ## Tested hardware
 
 - MSI Katana 15 B13VFK
