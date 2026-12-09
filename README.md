@@ -26,8 +26,13 @@ Intel macOS never ran on a hybrid Mac, so it treats every core of an Alder Lake 
 - MSI Katana 15 B13VFK
   - CPU: 13th Gen Intel Core i7-13620H (10 physical cores: 6 P-cores + 4 E-cores, 16 threads)
   - RAM: 16 GB
+  - GPU: NVIDIA GeForce RTX 4060 Laptop GPU, 8 GB VRAM
+  - Display: 1920x1080 @ 144 Hz
   - macOS: 26.7.3 (25G342)
-  - Benchmark (openssl speed -multi 16 sha256): 2365138.37k (single block), 2051818.33k (8192 bytes)
+  - Disk write: ~314 MB/s, read: ~3062 MB/s (dd, 256 MB)
+  - CPU bench (openssl speed -multi 16 sha256): 2365138.37k (single block), 2051818.33k (8192 bytes)
+  - CPU bench (openssl speed -multi 16 rsa2048): 1558.1 sign/s, 119668.8 verify/s
+  - CPU bench (openssl speed -multi 16 aes-256-cbc): 694182.42k
 
 Also reported working on i9-13900H (6P + 8E) in issue #1.
 
