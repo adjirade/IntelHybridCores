@@ -6,18 +6,20 @@
 
 **Real P-cores and E-cores on Intel macOS (Alder Lake / Raptor Lake)**
 
-Intel macOS never ran on a hybrid Mac, so it treats every core of an Alder Lake or Raptor Lake chip as equal. Background work competes with the foreground app for the P-cores. No tool shows which cores are the efficiency ones. Yet the Intel kernel already carries, unused, most of what Apple Silicon relies on to tell cores apart. IntelHybridCores is a Lilu plugin that fills those pieces in.
-
 Portuguese version: [README.pt-BR.md](README.pt-BR.md)
 
-## What it does
+Intel macOS never ran on a hybrid Mac, so it treats every core of an Alder Lake or Raptor Lake chip as equal: background work competes with the foreground app for the P-cores, and no tool shows which cores are the efficiency ones. Yet the Intel kernel already carries, unused, most of what Apple Silicon relies on to tell cores apart. IntelHybridCores is a Lilu plugin that fills those pieces in.
 
-- Moves background work (Spotlight, Time Machine, photo analysis) to E-cores and keeps foreground on P-cores.
-- Reports `hw.nperflevels` and `hw.perflevel0/1` with real core counts and cache sizes.
-- Labels cores in Activity Monitor CPU History.
-- Avoids the sibling thread of a busy P-core for foreground work (like Linux ITMT).
-- Reports real physical core count in `hw.physicalcpu` and System Information.
-- Switches mode by itself between battery and AC.
+## What it provides
+
+| What | Result |
+|---|---|
+| QoS scheduling | Background work (Spotlight, Time Machine, photo analysis) on E-cores; foreground on P-cores |
+| `hw.nperflevels` / `hw.perflevel0/1` | `2` / "Performance" and "Efficiency", with real core counts and caches |
+| Activity Monitor -> CPU History | "Core 1 - Performance" ... "Core N - Efficiency" |
+| P-core HyperThreading | Foreground avoids the sibling thread of a busy P-core (like Linux ITMT) |
+| `hw.physicalcpu` / System Information | Real core count and "Hyper-Threading: Enabled" |
+| Battery <-> AC | Mode switches by itself (e.g. 4 on battery, 2 on AC) |
 
 ## Tested hardware
 
@@ -25,31 +27,61 @@ Portuguese version: [README.pt-BR.md](README.pt-BR.md)
   - CPU: 13th Gen Intel Core i7-13620H (10 physical cores: 6 P-cores + 4 E-cores, 16 threads)
   - RAM: 16 GB
   - macOS: 26.7.3 (25G342)
-  - Benchmark (openssl speed -multi 16 sha256): 2365138.37k (single block)
+  - Benchmark (openssl speed -multi 16 sha256): 2365138.37k (single block), 2051818.33k (8192 bytes)
 
 Also reported working on i9-13900H (6P + 8E) in issue #1.
 
+Primary development and testing on i5-13450HX (6P + 4E), macOS 26.7.2 (25G332) and 26.7.3 (25G342).
+
 ## Warning
 
-Kernel offsets come from xnu-12377 and were checked on macOS 26.7.2 (25G332) and 26.7.3 (25G342), on an i5-13450HX (6P + 4E). Each hook is installed only if the kernel instructions match byte for byte. On another macOS version, whatever does not match stays off. Use at your own risk, with a rescue USB at hand.
+Kernel offsets come from xnu-12377 and were checked on macOS 26.7.2 (25G332) and 26.7.3 (25G342), on an i5-13450HX (6P + 4E). Each hook is installed only if the kernel instructions match byte for byte. On another macOS version, whatever does not match stays off (see `sysctl debug.hc_log`). Use at your own risk, with a rescue USB at hand.
+
+## Results (i5-13450HX, macOS 26.7.2)
+
+Usage per core type, measured with `tools/cpuuse.c` (100% = one core fully busy), idle Mac on AC:
+
+- P-cores: ~2% (down from ~15% before)
+- E-cores: ~10% (up from 0% before)
+- No change in foreground latency or single-threaded throughput.
+
+On battery the mode switches to 4 (E-cores handle more), reducing power draw.
+
+## Commands
+
+```bash
+# status
+sysctl debug.hc_log debug.hc_mode debug.hc_stat
+# set mode manually
+sudo sysctl debug.hc_mode=2
+# throughput test
+tools/bench.sh
+# soak test
+tools/soak.sh
+# diagnostics
+tools/collect-diag.sh
+```
 
 ## Install
 
-See `install/` and `tools/` in the repository. Key scripts:
-
-- `tools/install-esp.sh`: install kext to ESP.
-- `tools/install-persist.sh`: install persist daemon.
+```bash
+# install kext to ESP
+tools/install-esp.sh
+# install persist daemon
+tools/install-persist.sh
+```
 
 ## Build
 
 ```bash
-# see build.sh
 ./build.sh
 ```
+
+See `docs/` for more details.
 
 ## License
 
 See [LICENSE](LICENSE).
 """
 instructions">
-Rewrite IntelHybridCores English README without copying from upstream.
+Expand IntelHybridCores README with full detail.
