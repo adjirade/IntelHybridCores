@@ -84,6 +84,10 @@ tools/install-persist.sh
 
 See `docs/` for more details.
 
+## Screenshot
+
+![Desktop screenshot](assets/screenshots/desktop.png)
+
 ## License
 
 See [LICENSE](LICENSE).
