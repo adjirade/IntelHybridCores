@@ -1,5 +1,9 @@
 # IntelHybridCores
 
+<p align="center">
+  <img src="assets/ihc-icon-256.png?v=1" width="128" alt="IntelHybridCores logo">
+</p>
+
 **Real P-cores and E-cores on Intel macOS (Alder Lake / Raptor Lake)** · [Português](README.pt-BR.md)
 
 Intel macOS never ran on a hybrid Mac, so it treats every core of an Alder Lake or Raptor Lake chip as equal: background work competes with the foreground app for the P-cores, and no tool shows which cores are the efficiency ones. Yet the Intel kernel already carries, unused, most of what Apple Silicon relies on to tell cores apart. IntelHybridCores is a [Lilu](https://github.com/acidanthera/Lilu) plugin that fills those pieces in.
