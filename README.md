@@ -19,6 +19,14 @@ Intel macOS never ran on a hybrid Mac, so it treats every core of an Alder Lake 
 
 > **Warning:** kernel offsets come from xnu-12377 and were checked on **macOS 26.7.2 (25G332)** and **26.7.3 (25G342)**, on an i5-13450HX (6P + 4E). Each hook is installed only if the kernel instructions match byte for byte; on another macOS version, whatever does not match stays off (see `sysctl debug.hc_log`). Tested here on an i5-13450HX; there is a working report on an i9-13900H (6P + 8E) in [issue #1](https://github.com/rodgod-rr/IntelHybridCores/issues/1). Use at your own risk, with a rescue USB at hand.
 
+## Tested hardware
+
+- **MSI Katana 15 B13VFK**
+  - CPU: 13th Gen Intel Core i7-13620H (10 physical cores: 6 P-cores + 4 E-cores, 16 threads)
+  - RAM: 16 GB
+  - macOS: 26.7.3 (25G342)
+  - Benchmark (openssl speed -multi 16 sha256): 2365138.37k (single block) / 2051818.33k (8192 bytes)
+
 ## Results (i5-13450HX, macOS 26.7.2)
 
 Usage per core type, measured with [`tools/cpuuse.c`](tools/cpuuse.c) (100% = one core fully busy), idle Mac on AC:
