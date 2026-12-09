@@ -52,6 +52,12 @@
 #include <IOKit/IOService.h>
 #include <IOKit/IODeviceTreeSupport.h>
 #include <IOKit/IONotifier.h>
+#include <IOKit/IOService.h>
+#include <IOKit/IOMessage.h>
+#include <libkern/c++/OSDictionary.h>
+#include <libkern/c++/OSNumber.h>
+#include <kern/thread_call.h>
+#include <kern/clock.h>
 #include <kern/thread_call.h>
 #include <sys/sysctl.h>
 #include <i386/proc_reg.h>   // rdmsr64 / wrmsr64
@@ -479,16 +485,59 @@ SYSCTL_PROC(_debug, OID_AUTO, hc_smt, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_ANYBODY
 // ---- power source: the battery service is published once at boot (the publish notification does NOT fire again on
 // plug/unplug), so it is kept retained and its ExternalConnected is polled every 5 s. The mode is changed only when the
 // source changes (or auto is turned on), so a manual debug.hc_mode stays until the next plug/unplug.
+// ---- EPB (Energy Performance Bias, MSR 0x1b0) management, absorbed from IntelSpeedShiftEPP.
+static bool gEpbOn = true;
+static uint8_t gEpbAc = 0, gEpbBat = 10, gEpbBatLow = 12;
+static int gBatLowThresh = 20;
+// ---- EPP tiers for power source (absorbed from IntelSpeedShiftEPP), applied on top of profile.
+static uint8_t gEppBatP = 0xb0, gEppBatE = 0xd0, gEppBatLowP = 0xc8, gEppBatLowE = 0xe0;
+static uint8_t gEppTargetP = 0, gEppTargetE = 0;
 static IOService *gPwrSrc = nullptr;
+static IONotifier *gWakeNotifier = nullptr;
+static thread_call_t gDriftTc = nullptr;
+static thread_call_t gWakeTc = nullptr;
+static void hcRegisterWake();
+static bool gDriftOn = false;
 static thread_call_t gPwrTc = nullptr;
 static volatile int gLastAC = -1;
+static void hcSetEpb(uint8_t);
+static void hcEppApply(void *);
+static void hcAdjustEppForPower();
+static int gBatPctOverride = -1;   // -1 = auto-detect from AppleSmartBattery
+static int hcBatteryPercent() {
+	if (gBatPctOverride >= 0) return gBatPctOverride;
+	if (!gPwrSrc) return 100;
+	// Prefer StateOfCharge inside BatteryData (some batteries report CurrentCapacity=0).
+	auto bd = OSDynamicCast(OSDictionary, gPwrSrc->getProperty("BatteryData"));
+	if (bd) {
+		auto soc = OSDynamicCast(OSNumber, bd->getObject("StateOfCharge"));
+		if (soc) return (int)soc->unsigned32BitValue();
+	}
+	auto cur = OSDynamicCast(OSNumber, gPwrSrc->getProperty("CurrentCapacity"));
+	auto mx = OSDynamicCast(OSNumber, gPwrSrc->getProperty("MaxCapacity"));
+	if (cur && mx && mx->unsigned32BitValue() > 0) {
+		int pct = (int)((cur->unsigned64BitValue() * 100ULL) / mx->unsigned64BitValue());
+		if (pct == 0) pct = 100;   // unknown capacity, avoid false low-battery
+		return pct;
+	}
+	return 100;
+}
 static void pwrCheck() {
 	if (gState != 1 || !gPwrSrc) return;
 	auto conn = OSDynamicCast(OSBoolean, gPwrSrc->getProperty("ExternalConnected"));
 	if (!conn) return;
 	const int ac = conn->isTrue() ? 1 : 0;
+	// battery level for low-battery tier
+	int pct = hcBatteryPercent();
 	if (ac == gLastAC) return;
 	gLastAC = ac;
+	// EPB management (absorbed from IntelSpeedShiftEPP): AC / battery / low battery.
+	if (gEpbOn) {
+		uint8_t target = ac ? gEpbAc : (pct <= gBatLowThresh ? gEpbBatLow : gEpbBat);
+		hcSetEpb(target);
+	}
+	// EPP adapts to power source on top of the active profile.
+	hcAdjustEppForPower();
 	// The source is recorded even without auto mode, so debug.hc_telemetry reports a real "ac" value;
 	// only the mode change below belongs to the auto-mode feature.
 	if (!gPowerAuto) return;
@@ -499,6 +548,18 @@ static void pwrCheck() {
 	hcLog("power %s -> mode %d", ac ? "AC" : "battery", gMode);
 }
 static void hcThermalStep();
+static void hcEpbDrift() {
+	if (!gEpbOn || gLastAC < 0) return;
+	int pct = 100;
+	if (!gLastAC && gPwrSrc) {
+		auto cur = OSDynamicCast(OSNumber, gPwrSrc->getProperty("CurrentCapacity"));
+		auto mx = OSDynamicCast(OSNumber, gPwrSrc->getProperty("MaxCapacity"));
+		if (cur && mx && mx->unsigned32BitValue() > 0)
+			pct = (int)((cur->unsigned64BitValue() * 100ULL) / mx->unsigned64BitValue());
+	}
+	uint8_t target = gLastAC ? gEpbAc : (pct <= gBatLowThresh ? gEpbBatLow : gEpbBat);
+	hcSetEpb(target);
+}
 static void pwrTick(thread_call_param_t, thread_call_param_t) {
 	pwrCheck();
 	hcThermalStep();
@@ -542,7 +603,7 @@ static const HcProfile kHcProfiles[kProfMax] = {
 	{0x08, 0x2a, 0x20, 0x08, 0x1c, 0x40, 55, 75, true},    // safeguard
 };
 static constexpr uint32_t kMsrHwpCaps = 0x771, kMsrPkgPowerUnit = 0x606, kMsrPkgPowerLimit = 0x610, kMsrPowerCtl = 0x1fc;
-static constexpr uint32_t kMsrAperf = 0xe8, kMsrMperf = 0xe7, kMsrThermStatus = 0x19c, kMsrTempTarget = 0x1a2;
+static constexpr uint32_t kMsrAperf = 0xe8, kMsrMperf = 0xe7, kMsrThermStatus = 0x19c, kMsrTempTarget = 0x1a2, kMsrEpb = 0x1b0;
 static void (*gRdv)(void (*)(void *), void *) = nullptr;
 static volatile int gProfile = kProfNormal;
 static bool gProfileOn = false;
@@ -552,6 +613,7 @@ static uint32_t gProfApplied = 0, gProfSkipped = 0, gProfClamped = 0;
 static bool gPlOk = false;
 static char gPlRep[40] = "off";
 static char gProfRep[180] = "off";
+static char gEpbRep[60] = "off";
 static uint32_t gMHz[64] {};
 static uint64_t gPrevMperf[64] {}, gPrevAperf[64] {};
 static char gTele[200] = "no sample yet";
@@ -583,6 +645,61 @@ static void hcSetEeTurbo(bool on) {
 	if (on) v |= 1ULL << 19; else v &= ~(1ULL << 19);
 	wrmsr64(kMsrPowerCtl, v);
 }
+static bool hcEpbSupported() {
+	uint32_t a, b, c, d;
+	cpuidx(6, 0, a, b, c, d);
+	return (c & (1u << 3)) != 0;
+}
+static volatile uint8_t gEpbTarget = 0;
+static void hcEpbApply(void *) {
+	if (!gEpbOn || !hcEpbSupported()) return;
+	uint64_t r = rdmsr64(kMsrEpb);
+	uint8_t cur = (uint8_t)(r & 0x0f);
+	if (cur == gEpbTarget) return;   // no drift, skip write
+	wrmsr64(kMsrEpb, (r & ~0x0full) | (gEpbTarget & 0x0f));
+}
+static void hcSetEpb(uint8_t v) {
+	if (!gEpbOn || !hcEpbSupported()) { snprintf(gEpbRep, sizeof(gEpbRep), "unsupported"); return; }
+	gEpbTarget = v;
+	if (gRdv) gRdv(hcEpbApply, nullptr);
+	else hcEpbApply(nullptr);
+	snprintf(gEpbRep, sizeof(gEpbRep), "epb %u", v);
+}
+static void hcEppApply(void *) {
+	const int n = gCpuNumber();
+	if (n < 0 || n >= 64) return;
+	if (gState != 1) return;
+	const uint8_t type = gCoreType[n];
+	if (type != 0x40 && type != 0x20) return;   // unclassified: never write
+	uint32_t a, b, c, d;
+	cpuidx(6, 0, a, b, c, d);
+	if (!((a >> 7) & 1)) return;   // HWP not present
+	if (!((a >> 10) & 1)) return;  // EPP field not present
+	if (!(rdmsr64(kMsrPmEnable) & 1)) return;  // HWP not enabled: writing would #GP
+	uint8_t epp = (type == 0x20) ? gEppTargetE : gEppTargetP;
+	uint64_t r = rdmsr64(kMsrHwpRequest);
+	// Clear reserved bits 42-63 and the EPP field 24-31, keep valid fields.
+	uint64_t want = r & ((1ULL << 42) - 1);
+	want &= ~(0xffULL << 24);
+	want |= ((uint64_t)epp << 24);
+	if (want != r) wrmsr64(kMsrHwpRequest, want);
+}
+static void hcAdjustEppForPower() {
+	if (gState != 1) return;
+	const HcProfile &pf = kHcProfiles[gProfile];
+	uint8_t p = pf.pEpp, e = pf.eEpp;
+	if (gLastAC == 0) {
+		if (p < gEppBatP) p = gEppBatP;
+		if (e < gEppBatE) e = gEppBatE;
+		int pct = hcBatteryPercent();
+		if (pct <= gBatLowThresh) {
+			if (p < gEppBatLowP) p = gEppBatLowP;
+			if (e < gEppBatLowE) e = gEppBatLowE;
+		}
+	}
+	gEppTargetP = p; gEppTargetE = e;
+	if (gRdv) gRdv(hcEppApply, nullptr); else hcEppApply(nullptr);
+}
 static void hcSetPowerLimits(uint16_t pl1, uint16_t pl2) {
 	const uint32_t mult = 1u << (uint32_t)(rdmsr64(kMsrPkgPowerUnit) & 0x0f);   // 1/2^shift W per unit
 	uint64_t m = rdmsr64(kMsrPkgPowerLimit);
@@ -600,6 +717,12 @@ static void hcApplyProfile() {
 	if (gRdv) gRdv(hcProfApply, nullptr);
 	hcSetPowerLimits(pf.pl1, pf.pl2);
 	hcSetEeTurbo(pf.eeTurbo);
+	// EPB follows the profile (absorbed from IntelSpeedShiftEPP).
+	gEpbTarget = gProfile == kProfBoost ? 0 : gProfile == kProfSafeguard ? 10 : 6;
+	if (gRdv) gRdv(hcEpbApply, nullptr); else hcEpbApply(nullptr);
+	snprintf(gEpbRep, sizeof(gEpbRep), "epb %u", gEpbTarget);
+	// EPP adapts to power source on top of the profile.
+	hcAdjustEppForPower();
 	snprintf(gProfRep, sizeof(gProfRep), "%s: hwp applied %u skipped %u clamped %u | pl %s | ee-turbo %s",
 	         gProfile == kProfBoost ? "boost" : gProfile == kProfSafeguard ? "safeguard" : "normal",
 	         gProfApplied, gProfSkipped, gProfClamped, gPlRep, pf.eeTurbo ? "on" : "off");
@@ -632,6 +755,7 @@ static void hcThermalStep() {
 static void hcSampleCpu(void *) {
 	const int n = gCpuNumber();
 	if (n < 0 || n >= 64) return;
+	if (gEpbOn) hcEpbApply(nullptr);   // drift protection via telemetry path
 	uint32_t a, b, c, d;
 	cpuidx(6, 0, a, b, c, d);
 	if (!(c & 1)) return;                          // CPUID.06H:ECX[0], APERF/MPERF
@@ -672,13 +796,62 @@ static int telemetrySysctl SYSCTL_HANDLER_ARGS {
 SYSCTL_PROC(_debug, OID_AUTO, hc_telemetry, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_ANYBODY | CTLFLAG_LOCKED, nullptr, 0, telemetrySysctl, "A", "");
 static int profrepSysctl SYSCTL_HANDLER_ARGS { return sysctl_handle_string(oidp, gProfRep, 0, req); }
 SYSCTL_PROC(_debug, OID_AUTO, hc_profrep, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_ANYBODY | CTLFLAG_LOCKED, nullptr, 0, profrepSysctl, "A", "");
+static int epbSysctl SYSCTL_HANDLER_ARGS { return sysctl_handle_string(oidp, gEpbRep, 0, req); }
+SYSCTL_PROC(_debug, OID_AUTO, hc_epb, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_ANYBODY | CTLFLAG_LOCKED, nullptr, 0, epbSysctl, "A", "");
+static int batPctSysctl SYSCTL_HANDLER_ARGS {
+	int old = gBatPctOverride;
+	int e = sysctl_handle_int(oidp, &gBatPctOverride, 0, req);
+	if (!e && req->newptr && gBatPctOverride != old && gPwrTc) thread_call_enter(gPwrTc);
+	return e;
+}
+SYSCTL_PROC(_debug, OID_AUTO, hc_batpct, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_ANYBODY | CTLFLAG_LOCKED, nullptr, 0, batPctSysctl, "I", "");
+static char gEppRep[60] = "off";
+static int eppSysctl SYSCTL_HANDLER_ARGS {
+	snprintf(gEppRep, sizeof(gEppRep), "P %u E %u", gEppTargetP, gEppTargetE);
+	return sysctl_handle_string(oidp, gEppRep, 0, req);
+}
+SYSCTL_PROC(_debug, OID_AUTO, hc_epp, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_ANYBODY | CTLFLAG_LOCKED, nullptr, 0, eppSysctl, "A", "");
 
 static bool pwrSourcePublished(void *, void *, IOService *svc, IONotifier *) {
 	if (!svc || gPwrSrc) return true;
 	svc->retain(); gPwrSrc = svc;
 	hcLog("power: watching %s", svc->getName());
+	hcRegisterWake();
 	if (gPwrTc) thread_call_enter(gPwrTc);
 	return true;
+}
+static void hcWakeCallback(thread_call_param_t, thread_call_param_t) {
+	if (gState != 1) return;
+	if (gPwrTc) thread_call_enter(gPwrTc);
+	if (gProfileOn) hcApplyProfile();
+}
+static IOReturn hcWakeHandler(void *, void *, UInt32 messageType, IOService *provider, void *, vm_size_t) {
+	if (gState != 1) return kIOReturnSuccess;
+	if (messageType == kIOMessageSystemHasPoweredOn) {
+		if (gWakeTc) thread_call_enter(gWakeTc);
+	}
+	return kIOReturnSuccess;
+}
+static void hcDriftCallback(thread_call_param_t, thread_call_param_t) {
+	if (!gDriftOn || gState != 1) return;
+	if (gRdv) { gRdv(hcEpbApply, nullptr); gRdv(hcEppApply, nullptr); }
+	uint64_t ns = 60ULL * 1000 * 1000 * 1000;
+	uint64_t abst;
+	nanoseconds_to_absolutetime(ns, &abst);
+	if (gDriftTc) thread_call_enter_delayed(gDriftTc, mach_absolute_time() + abst);
+}
+static void hcRegisterWake() {
+	if (gWakeNotifier) return;
+	OSDictionary *md = IOService::serviceMatching("IOPMrootDomain");
+	if (!md) return;
+	OSIterator *it = IOService::getMatchingServices(md);
+	md->release();
+	if (!it) return;
+	IOService *root = OSDynamicCast(IOService, it->getNextObject());
+	it->release();
+	if (!root) return;
+	gWakeNotifier = root->registerInterest(gIOGeneralInterest, hcWakeHandler, nullptr);
+	if (gWakeNotifier) hcLog("wake: registered on IOPMrootDomain");
 }
 
 static bool hasBytes(mach_vm_address_t fn, size_t len, const uint8_t *pat, size_t n) {
@@ -939,6 +1112,9 @@ static void hcInstall(KernelPatcher &patcher) {
 	sysctl_register_oid(&sysctl__debug_hc_hwp);
 	sysctl_register_oid(&sysctl__debug_hc_profile);
 	sysctl_register_oid(&sysctl__debug_hc_profrep);
+	sysctl_register_oid(&sysctl__debug_hc_epb);
+	sysctl_register_oid(&sysctl__debug_hc_batpct);
+	sysctl_register_oid(&sysctl__debug_hc_epp);
 	sysctl_register_oid(&sysctl__debug_hc_telemetry);
 	uint32_t a, b, c, d;
 	cpuidx(7, 0, a, b, c, d);
@@ -1000,6 +1176,15 @@ static void hcInstall(KernelPatcher &patcher) {
 			hcLog("power auto: bat=%d ac=%d", gBatMode, gAcMode);
 		}
 	}
+	// EPB boot-args (absorbed from IntelSpeedShiftEPP): hcepb=0/1, hcepba=N (AC), hcepbv=N (battery), hcepbbl=N (low), hcbatlow=N (threshold)
+	int eb;
+	if (PE_parse_boot_argn("hcepb", &eb, sizeof(eb))) gEpbOn = eb != 0;
+	if (PE_parse_boot_argn("hcepba", &eb, sizeof(eb)) && eb >= 0 && eb <= 15) gEpbAc = (uint8_t)eb;
+	if (PE_parse_boot_argn("hcepbv", &eb, sizeof(eb)) && eb >= 0 && eb <= 15) gEpbBat = (uint8_t)eb;
+	if (PE_parse_boot_argn("hcepbbl", &eb, sizeof(eb)) && eb >= 0 && eb <= 15) gEpbBatLow = (uint8_t)eb;
+	if (PE_parse_boot_argn("hcbatlow", &eb, sizeof(eb)) && eb >= 0 && eb <= 50) gBatLowThresh = eb;
+	int db;
+	if (PE_parse_boot_argn("hcdrift", &db, sizeof(db))) gDriftOn = db != 0;
 	snprintf(gKver, sizeof(gKver), "Darwin major %d kext %s offsets %s pref 0x%x mig 0x%x pri 0x%x prim 0x%x state %u",
 	         static_cast<int>(getKernelVersion()), xStringify(MODULE_VERSION),
 	         gOffResolved ? "signature" : "table", kPrefOff, kMigOff, kSchedPriOff, kProcPrimary, gState);
@@ -1008,11 +1193,20 @@ static void hcInstall(KernelPatcher &patcher) {
 		auto dict = IOService::serviceMatching("IOPMPowerSource");
 		if (dict) {
 			gPwrTc = thread_call_allocate(pwrTick, nullptr);
+		gWakeTc = thread_call_allocate(hcWakeCallback, nullptr);
 			gPwrNotifier = IOService::addMatchingNotification(
 				gIOPublishNotification, dict, pwrSourcePublished, nullptr);
 			/* The tick drives the battery poll and the thermal step. Without a battery service it is only
 			 * started when the thermal step was asked for, so a default install runs no timer it does not need. */
 			if (gPwrTc && gThermalHot) thread_call_enter(gPwrTc);
+		gDriftTc = thread_call_allocate(hcDriftCallback, nullptr);
+		if (gDriftOn && gDriftTc) {
+			uint64_t ns = 60ULL * 1000 * 1000 * 1000;
+			uint64_t abst;
+			nanoseconds_to_absolutetime(ns, &abst);
+			thread_call_enter_delayed(gDriftTc, mach_absolute_time() + abst);
+			hcLog("drift: timer enabled (60s)");
+		}
 			dict->release();
 		}
 	}
