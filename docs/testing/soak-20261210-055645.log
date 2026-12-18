@@ -1,0 +1,11 @@
+# soak 3 min, sample 30s, load: 8 background + 8 foreground + read IO
+# boot id: C7B1EA7F-D764-492B-A717-5DFE5FD71824
+debug.hc_stat: state 1 strict-ok smt mode 2 P 0xfff E 0xf000 off sig | bg E/P 93353/55989 | fg P/E 1981014/285541 | utility E/P 0/0 | strict refused 0 moved 76191 swapped 0 boost 0 | smt prim 1771843 sec-free 0 sec-cont 209171
+2026-12-09T22:57:15Z state 1 strict-ok smt mode 2 P 0xfff E 0xf000 off sig | bg E/P 206399/2009605 | fg P/E 3128312/1008225 | utility E/P 0/0 | strict refused 0 moved 107137 swapped 0 boost 0 | smt prim 2676263 sec-free 0 sec-cont 452049
+2026-12-09T22:57:45Z state 1 strict-ok smt mode 2 P 0xfff E 0xf000 off sig | bg E/P 390289/4454094 | fg P/E 4347834/1763824 | utility E/P 0/0 | strict refused 0 moved 164711 swapped 0 boost 0 | smt prim 3666973 sec-free 0 sec-cont 680861
+2026-12-09T22:58:15Z state 1 strict-ok smt mode 2 P 0xfff E 0xf000 off sig | bg E/P 793135/8303402 | fg P/E 6011434/2692925 | utility E/P 0/0 | strict refused 0 moved 294381 swapped 0 boost 0 | smt prim 5170524 sec-free 0 sec-cont 840910
+2026-12-09T22:58:45Z state 1 strict-ok smt mode 2 P 0xfff E 0xf000 off sig | bg E/P 1364813/13142399 | fg P/E 8140657/3748959 | utility E/P 0/0 | strict refused 0 moved 496249 swapped 0 boost 0 | smt prim 7143847 sec-free 0 sec-cont 996810
+2026-12-09T22:59:15Z state 1 strict-ok smt mode 2 P 0xfff E 0xf000 off sig | bg E/P 1805928/17488488 | fg P/E 10177214/4772213 | utility E/P 0/0 | strict refused 0 moved 629527 swapped 0 boost 0 | smt prim 8958941 sec-free 0 sec-cont 1218274
+2026-12-09T22:59:45Z state 1 strict-ok smt mode 2 P 0xfff E 0xf000 off sig | bg E/P 2260281/21727697 | fg P/E 12189612/5787143 | utility E/P 0/0 | strict refused 0 moved 776233 swapped 0 boost 0 | smt prim 10738991 sec-free 0 sec-cont 1450621
+# finished after 6 samples
+debug.hc_stat: state 1 strict-ok smt mode 2 P 0xfff E 0xf000 off sig | bg E/P 2260849/21733471 | fg P/E 12191972/5788559 | utility E/P 0/0 | strict refused 0 moved 776341 swapped 0 boost 0 | smt prim 10741084 sec-free 0 sec-cont 1450888

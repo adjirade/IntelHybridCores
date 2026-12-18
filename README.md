@@ -37,7 +37,7 @@ Power with 8 background loops for 20 s (CPU package):
 
 Mode 4 halves package power under heavy background load (less heat and fan noise, P-cores free), but background work takes longer and uses slightly more energy overall: Intel E-cores at turbo are not nearly as efficient as Apple's. Idle, both modes are equal (~9.5 W on battery).
 
-The usage table and the topology checks can be regenerated on a live machine with `tools/bench.sh` (all five modes, plus a synthetic compile) and `tools/verify-topology.sh`; the last run is in [`docs/benchmarks.md`](docs/benchmarks.md).
+The usage table and the topology checks can be regenerated on a live machine with `tools/bench.sh` (all five modes, plus a synthetic compile) and `tools/verify-topology.sh`; the last run is in [`docs/benchmarks.md`](docs/benchmarks.md). `tools/bench-tput.sh [jobs] [work] [rounds]` measures `debug.hc_tput` the same way and leaves it off.
 
 ## Modes
 
@@ -57,6 +57,8 @@ Real-time threads (audio, video) are never touched. A background thread promoted
 
 **HyperThreading:** on by default; `sysctl debug.hc_smt=0/1` at runtime, boot-arg `-hcsmtoff` at boot.
 
+**Throughput (`-hctput`, `sysctl debug.hc_tput=1`, off by default):** foreground takes idle P-primaries first, then every E-core, and only then the P-core HyperThreading siblings. Heavily threaded batch work (compiles, renders) uses all ten physical cores before HT; a lone thread still lands on a P-core. Ported from upstream 0.3.0.
+
 **Core totals** (`sysctl debug.hc_perf`, boot-arg `hcperf=N`):
 
 | Value | `hw.perflevel` and labels | `hw.physicalcpu(_max)` | `machdep.cpu.core_count` / `cores_per_package` / `logical_per_package` |
@@ -68,7 +70,9 @@ Real-time threads (audio, video) are never touched. A background thread promoted
 
 The default is 2 because of About This Mac (see Pitfalls).
 
-Other boot-args: `-hcoff` (all off), `-hcschedoff` (no scheduler hooks), `-hcperfoff` (no `hw.perflevel`, totals or labels), `-hcresolve` (resolve the scheduler offsets from signatures even when the built-in table already matches), `-hcforce` (keep the table offsets even when the signature check fails), `hchwp=P,E` (0–255, off by default) for the HWP energy-performance preference with `-hchwpenable` to turn HWP on when the firmware left it off, `hcprofile=N` (0 normal, 1 boost, 2 safeguard; sysctl `debug.hc_profile`) for the power profiles, and `hcthermal=hot,cool` (e.g. `hcthermal=90,80`) for the thermal hysteresis.
+Package power limit (upstream 0.4.x, off by default): many laptop BIOSes pin the MMIO copy of the package PL1 (`MCHBAR + 0x59A0`) to the TDP, so a profile that writes only the MSR changes nothing. `hcpl1=B,A` (for example `hcpl1=0,msr` or `hcpl1=55,157`) raises that MMIO PL1 on battery and on AC; `sysctl debug.hc_pl1` changes it at runtime and `"off"` restores the BIOS value. It writes only the PL1 field and its enable bit, never the MSR from that path, PL2, the time windows or a locked register. `debug.hc_pl1_info` shows both copies, the effective limit, the lock bits and the TDP. When it is on, `hcprofile` leaves the package limits to it.
+
+Other boot-args: `-hcoff` (all off), `-hcschedoff` (no scheduler hooks), `-hcperfoff` (no `hw.perflevel`, totals or labels), `-hcresolve` (resolve the scheduler offsets from signatures even when the built-in table already matches), `-hcforce` (keep the table offsets even when the signature check fails), `hchwp=P,E` (0–255, off by default) for the HWP energy-performance preference with `-hchwpenable` to turn HWP on when the firmware left it off, `hcprofile=N` (0 normal, 1 boost, 2 safeguard, -1 off at runtime; sysctl `debug.hc_profile`) for the power profiles, and `hcthermal=hot,cool` (e.g. `hcthermal=90,80`) for the thermal hysteresis.
 
 ## Install
 
@@ -82,9 +86,11 @@ sysctl debug.hc_stat debug.hc_log hw.nperflevels hw.perflevel1.name hw.physicalc
 
 `state 1` = scheduler hooked; `strict-ok` = mode 4 available; `smt` = HyperThreading handled; `auto` = battery/AC switching on. The counters show how many choices went to the requested type (`bg E/P`, `fg P/E`) and, for foreground on P-cores, how many went to a primary thread (`smt prim`), to a secondary whose sibling was idle (`sec-free`) or busy (`sec-cont`).
 
-`debug.hc_kver` reports the loaded version and whether each scheduler offset came from the built-in table or from the signature scan; `debug.hc_selftest` re-checks every installed offset against the kernel bytes (`ok … off sig` means the signature resolution and the table agree). `debug.hc_boost` sets the mode 4 guard threshold at runtime and can also be stored in `/Library/Application Support/IntelHybridCores/settings.plist` (see `tools/install-persist.sh`) to survive a reboot.
+`debug.hc_kver` reports the loaded version and whether each scheduler offset came from the built-in table or from the signature scan; `debug.hc_selftest` re-checks every installed offset against the kernel bytes (`ok … off sig` means the signature resolution and the table agree).
 
-Reference binary 0.7.0 (tested on macOS 26.7.3 / 25G342): [`dist/`](dist). Version 0.1.0 (without HyperThreading, totals or `hcpower`) is in the git history. To build: `DEPS=/folder/with/MacKernelSDK+Lilu.kext bash build.sh`.
+Writing to `debug.hc_stat` zeroes the counters (`sysctl debug.hc_stat=0`), which is how to measure one workload. `sysctl debug.hc_stat=120` also samples how many P and E cores are busy every 10 ms for 120 s and appends an `occ` field (average busy P-cores, P-cores with both HT threads busy, busy E-cores). Nothing samples unless asked. `debug.hc_kver` and `tools/check-layout.py` show whether the offsets still match the running kernel. `debug.hc_boost` sets the mode 4 guard threshold at runtime and can also be stored in `/Library/Application Support/IntelHybridCores/settings.plist` (see `tools/install-persist.sh`) to survive a reboot.
+
+Reference binary 0.8.0 (tested on macOS 26.7.3 / 25G342): [`dist/`](dist). What changed since 0.7.0 is in [`CHANGELOG.md`](CHANGELOG.md). Version 0.1.0 (without HyperThreading, totals or `hcpower`) is in the git history. To build: `DEPS=/folder/with/MacKernelSDK+Lilu.kext bash build.sh`.
 
 ## How it works (and how to port it to another version)
 

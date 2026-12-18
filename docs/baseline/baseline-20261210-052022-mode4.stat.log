@@ -1,0 +1,17 @@
+# mode 4, 4 s per scenario, 2026-12-10 05:20:22 +0700
+debug.hc_stat: state 1 strict-ok smt mode 4 P 0xfff E 0xf000 off sig | bg E/P 1291891/2376601 | fg P/E 9655046/1715270 | utility E/P 2093/1500 | strict refused 1 moved 718210 swapped 0 boost 0 | smt prim 9120830 sec-free 0 sec-cont 534216
+## idle
+P   235% E    21% | per CPU: 45 0 41 0 33 0 42 0 36 0 37 0 6 7 4 4
+debug.hc_stat: state 1 strict-ok smt mode 4 P 0xfff E 0xf000 off sig | bg E/P 1292818/2376601 | fg P/E 9722773/1721981 | utility E/P 2461/1563 | strict refused 1301 moved 718305 swapped 227 boost 0 | smt prim 9187349 sec-free 0 sec-cont 535424
+## bg4
+P   218% E   400% | per CPU: 37 0 38 0 40 0 36 0 35 0 32 0 100 100 100 100
+debug.hc_stat: state 1 strict-ok smt mode 4 P 0xfff E 0xf000 off sig | bg E/P 1298563/2376764 | fg P/E 9804156/1727054 | utility E/P 2618/2016 | strict refused 21848 moved 718955 swapped 5744 boost 0 | smt prim 9267903 sec-free 0 sec-cont 536253
+## bg8
+P   106% E   400% | per CPU: 21 0 17 0 20 0 16 0 16 0 15 0 100 100 100 100
+debug.hc_stat: state 1 strict-ok smt mode 4 P 0xfff E 0xf000 off sig | bg E/P 1310572/2376992 | fg P/E 9854155/1730530 | utility E/P 2803/2290 | strict refused 65011 moved 719749 swapped 17056 boost 0 | smt prim 9317544 sec-free 0 sec-cont 536611
+## fg4_bg8
+P   242% E   400% | per CPU: 44 0 41 0 37 0 37 0 39 0 42 0 100 100 100 100
+debug.hc_stat: state 1 strict-ok smt mode 4 P 0xfff E 0xf000 off sig | bg E/P 1322057/2377146 | fg P/E 9906821/1736274 | utility E/P 2939/2649 | strict refused 103365 moved 720125 swapped 28324 boost 0 | smt prim 9368729 sec-free 0 sec-cont 538092
+## fg1
+P   281% E    68% | per CPU: 40 0 41 0 54 0 58 0 51 0 36 0 25 18 16 10
+debug.hc_stat: state 1 strict-ok smt mode 4 P 0xfff E 0xf000 off sig | bg E/P 1323070/2377151 | fg P/E 9982039/1749066 | utility E/P 3333/2758 | strict refused 104477 moved 720225 swapped 28600 boost 0 | smt prim 9442431 sec-free 0 sec-cont 539608
