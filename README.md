@@ -102,6 +102,19 @@ sysctl debug.hc_stat debug.hc_log hw.nperflevels hw.perflevel1.name hw.physicalc
 
 `state 1` = scheduler hooked; `strict-ok` = mode 4 available; `smt` = HyperThreading handled; `auto` = battery/AC switching on. The counters show how many choices went to the requested type (`bg E/P`, `fg P/E`) and, for foreground on P-cores, how many went to a primary thread (`smt prim`), to a secondary whose sibling was idle (`sec-free`) or busy (`sec-cont`).
 
+Scripted install from the repository root:
+
+```bash
+sudo ./install.sh "/Volumes/NO NAME"          # kext -> ESP, backup + checksum + config check
+sudo ./install.sh --help                      # usage and auto-detect behaviour
+sudo tools/install-esp.sh                     # mount disk0s1, install, verify, unmount
+sudo tools/install-persist.sh 2 "4,2" 1 2048  # optional boot-time settings daemon
+```
+
+`install.sh` does not edit `config.plist`; it backs up the old file, copies the kext with `ditto`, verifies
+version/checksum and warns if `IntelHybridCores.kext` is missing from `Kernel > Add`. Backups go to
+`~/esp-backup-ihc-<date>/`.
+
 `debug.hc_kver` reports the loaded version and whether each scheduler offset came from the built-in table or from the signature scan; `debug.hc_selftest` re-checks every installed offset against the kernel bytes (`ok … off sig` means the signature resolution and the table agree).
 
 Writing to `debug.hc_stat` zeroes the counters (`sysctl debug.hc_stat=0`), which is how to measure one workload. `sysctl debug.hc_stat=120` also samples how many P and E cores are busy every 10 ms for 120 s and appends an `occ` field (average busy P-cores, P-cores with both HT threads busy, busy E-cores). Nothing samples unless asked. `debug.hc_kver` and `tools/check-layout.py` show whether the offsets still match the running kernel. `debug.hc_boost` sets the mode 4 guard threshold at runtime. Settings such as `hc_mode`, `hc_power`, `hc_smt`, `hc_perf` and `hc_boost` can also be stored in `/Library/Application Support/IntelHybridCores/settings.plist` (see `tools/install-persist.sh` and `tools/hc-persist.sh`) so they are applied again after a reboot.

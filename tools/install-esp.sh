@@ -3,17 +3,21 @@
 # does: nothing here edits the OpenCore config, the boot arguments or any other kext.
 #
 #   sudo tools/install-esp.sh [kext path] [esp device]
-#     kext path   default ../ihc-build/IntelHybridCores.kext
+#     kext path   default build/IntelHybridCores.kext (or ../ihc-build/... when present)
 #     esp device  default disk0s1
 #
-# The copy that is replaced is first saved to <workspace>/esp-backup-ihc-<oldversion>-<date>/, and the new
-# one is verified on the mounted volume (version, checksum) before the partition is unmounted again.
+# The copy that is replaced is first saved to $HOME/esp-backup-ihc-<oldversion>-<date>/ (override the
+# directory with IHC_BACKUP_DIR), and the new one is verified on the mounted volume (version, checksum)
+# before the partition is unmounted again.
 set -euo pipefail
 
 S=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
-WS=$(cd "$S/../.." && pwd)
-KEXT=${1:-$(cd "$S/.." && pwd)/ihc-build/IntelHybridCores.kext}
+KEXT=${1:-$S/build/IntelHybridCores.kext}
+if [ -z "${1:-}" ] && [ ! -d "$KEXT" ]; then
+  KEXT=$(cd "$S/.." && pwd)/ihc-build/IntelHybridCores.kext
+fi
 DEV=${2:-disk0s1}
+BACKUP_ROOT=${IHC_BACKUP_DIR:-$HOME}
 
 [ "$(id -u)" -eq 0 ] || { echo "run with sudo: mounting the ESP needs root" >&2; exit 1; }
 [ -d "$KEXT" ] || { echo "no kext at $KEXT: build it first" >&2; exit 1; }
@@ -29,7 +33,8 @@ MP=$(diskutil info "$DEV" | awk -F: '/Mount Point/ { sub(/^[ \t]+/, "", $2); pri
 TARGET="$MP/EFI/OC/Kexts/IntelHybridCores.kext"
 if [ -d "$TARGET" ]; then
   OLD=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$TARGET/Contents/Info.plist" 2>/dev/null || echo unknown)
-  BACKUP="$WS/esp-backup-ihc-$OLD-$(date +%Y%m%d-%H%M%S)"
+  BACKUP="$BACKUP_ROOT/esp-backup-ihc-$OLD-$(date +%Y%m%d-%H%M%S)"
+  mkdir -p "$BACKUP_ROOT"
   cp -R "$TARGET" "$BACKUP"
   echo "backup: $BACKUP"
   rm -rf "$TARGET"
@@ -49,5 +54,8 @@ plutil -lint "$MP/EFI/OC/config.plist" >/dev/null
 
 echo "installed: IntelHybridCores $GOT on $DEV"
 echo "config.plist references: $COUNT"
+if [ "$COUNT" -eq 0 ]; then
+  echo "WARNING: config.plist does not list IntelHybridCores.kext; add it in Kernel > Add after Lilu" >&2
+fi
 echo "kext checksum: $SUM_DST"
 echo "boot-args are untouched; add hcprofile=/hcthermal= yourself if you want them"

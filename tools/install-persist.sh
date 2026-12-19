@@ -20,6 +20,18 @@ POWER=${2:-0}
 SMT=${3:-1}
 BOOST=${4:-}
 
+for f in tools/hc-persist.sh tools/boot-log.sh tools/hc-app-rules.sh \
+         install/org.intelhybridcores.persist.plist \
+         install/org.intelhybridcores.bootlog.plist \
+         install/org.intelhybridcores.apprules.plist; do
+  [ -f "$S/$f" ] || { echo "missing $S/$f" >&2; exit 1; }
+done
+case "$MODE" in ''|*[!0-9]*) echo "hc_mode must be an integer" >&2; exit 2 ;; esac
+case "$SMT" in 0|1) ;; *) echo "hc_smt must be 0 or 1" >&2; exit 2 ;; esac
+if [ -n "$BOOST" ]; then
+  case "$BOOST" in ''|*[!0-9]*) echo "hc_boost must be an integer" >&2; exit 2 ;; esac
+fi
+
 install -d -m 755 /usr/local/libexec "$CONFDIR"
 install -m 755 "$S/tools/hc-persist.sh" /usr/local/libexec/hc-persist.sh
 install -m 755 "$S/tools/boot-log.sh" /usr/local/libexec/hc-boot-log.sh
