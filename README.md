@@ -1,6 +1,10 @@
+<p align="center">
+  <img src="assets/ihc-icon-256.png" width="160" alt="IntelHybridCores logo">
+</p>
+
 # IntelHybridCores
 
-**Real P-cores and E-cores on Intel macOS (Alder Lake / Raptor Lake)** · [Português](README.pt-BR.md)
+**Real P-cores and E-cores on Intel macOS (Alder Lake / Raptor Lake)**
 
 Intel macOS never ran on a hybrid Mac, so it treats every core of an Alder Lake or Raptor Lake chip as equal: background work competes with the foreground app for the P-cores, and no tool shows which cores are the efficiency ones. Yet the Intel kernel already carries, unused, most of what Apple Silicon relies on to tell cores apart. IntelHybridCores is a [Lilu](https://github.com/acidanthera/Lilu) plugin that fills those pieces in.
 
@@ -13,9 +17,21 @@ Intel macOS never ran on a hybrid Mac, so it treats every core of an Alder Lake 
 | `hw.physicalcpu` / System Information | Real core count (10 instead of 16) and "Hyper-Threading: Enabled" |
 | Battery ↔ AC | Mode switches by itself (e.g. 4 on battery, 2 on AC) |
 
-> **Warning:** kernel offsets come from xnu-12377 and were checked on **macOS 26.7.2 (25G332)** and **26.7.3 (25G342)**, on an i5-13450HX (6P + 4E). Each hook is installed only if the kernel instructions match byte for byte; on another macOS version, whatever does not match stays off (see `sysctl debug.hc_log`). Tested here on an i5-13450HX; there is a working report on an i9-13900H (6P + 8E) in [issue #1](https://github.com/rodgod-rr/IntelHybridCores/issues/1). Use at your own risk, with a rescue USB at hand.
+## Tested device
 
-## Results (i5-13450HX, macOS 26.7.2)
+| | |
+|---|---|
+| Laptop | MSI Katana 15 B13VFK (MS-1585) |
+| CPU | Intel Core i7-13620H — 6 P-cores + 4 E-cores, 10 cores / 16 threads |
+| Memory | 16 GB DDR5-5200 |
+| GPU | NVIDIA GeForce RTX 4060 Laptop GPU, 8 GB |
+| Storage | 1 TB Samsung MZVL41T0HBLB NVMe SSD |
+| Display | 1920 × 1080, 144 Hz |
+| OS | macOS 26.7.3 (25G342), SMBIOS MacBookPro16,2 |
+
+> **Warning:** kernel offsets come from xnu-12377 and were checked on **macOS 26.7.3 (25G342)** on the tested i7-13620H (6P + 4E). Each hook is installed only if the kernel instructions match byte for byte; on another macOS version, whatever does not match stays off (see `sysctl debug.hc_log`). Use at your own risk, with a rescue USB at hand.
+
+## Results (i7-13620H, MSI Katana 15 B13VFK, macOS 26.7.3)
 
 Usage per core type, measured with [`tools/cpuuse.c`](tools/cpuuse.c) (100% = one core fully busy), idle Mac on AC:
 
@@ -88,7 +104,7 @@ sysctl debug.hc_stat debug.hc_log hw.nperflevels hw.perflevel1.name hw.physicalc
 
 `debug.hc_kver` reports the loaded version and whether each scheduler offset came from the built-in table or from the signature scan; `debug.hc_selftest` re-checks every installed offset against the kernel bytes (`ok … off sig` means the signature resolution and the table agree).
 
-Writing to `debug.hc_stat` zeroes the counters (`sysctl debug.hc_stat=0`), which is how to measure one workload. `sysctl debug.hc_stat=120` also samples how many P and E cores are busy every 10 ms for 120 s and appends an `occ` field (average busy P-cores, P-cores with both HT threads busy, busy E-cores). Nothing samples unless asked. `debug.hc_kver` and `tools/check-layout.py` show whether the offsets still match the running kernel. `debug.hc_boost` sets the mode 4 guard threshold at runtime and can also be stored in `/Library/Application Support/IntelHybridCores/settings.plist` (see `tools/install-persist.sh`) to survive a reboot.
+Writing to `debug.hc_stat` zeroes the counters (`sysctl debug.hc_stat=0`), which is how to measure one workload. `sysctl debug.hc_stat=120` also samples how many P and E cores are busy every 10 ms for 120 s and appends an `occ` field (average busy P-cores, P-cores with both HT threads busy, busy E-cores). Nothing samples unless asked. `debug.hc_kver` and `tools/check-layout.py` show whether the offsets still match the running kernel. `debug.hc_boost` sets the mode 4 guard threshold at runtime. Settings such as `hc_mode`, `hc_power`, `hc_smt`, `hc_perf` and `hc_boost` can also be stored in `/Library/Application Support/IntelHybridCores/settings.plist` (see `tools/install-persist.sh` and `tools/hc-persist.sh`) so they are applied again after a reboot.
 
 Reference binary 0.8.0 (tested on macOS 26.7.3 / 25G342): [`dist/`](dist). What changed since 0.7.0 is in [`CHANGELOG.md`](CHANGELOG.md). Version 0.1.0 (without HyperThreading, totals or `hcpower`) is in the git history. To build: `DEPS=/folder/with/MacKernelSDK+Lilu.kext bash build.sh`.
 
